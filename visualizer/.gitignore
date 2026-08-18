@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Optional local-only exports. The generated workspace index is intentionally tracked.
+data/imports/
