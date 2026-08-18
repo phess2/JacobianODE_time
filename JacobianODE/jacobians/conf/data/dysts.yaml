@@ -27,3 +27,16 @@ trajectory_params:
 
 postprocessing:
   obs_noise: 0.05
+
+# Paper benchmark development data: 26 training and 6 validation trajectories.
+# Test trajectories are generated independently below and are never noised.
+train_test_params:
+  train_percent: 0.8125
+  test_percent: 0.0
+
+heldout_test:
+  enabled: true
+  random_state: 43
+  num_ics: 8
+  obs_noise: 0.0
+  seq_spacing: 10

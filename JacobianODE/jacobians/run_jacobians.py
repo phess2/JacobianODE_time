@@ -7,6 +7,7 @@ using Hydra for configuration management.
 from __future__ import annotations
 
 import logging
+import os
 
 import hydra
 import torch
@@ -54,9 +55,12 @@ def train_jacobians(cfg: DictConfig) -> None:
     # GENERATE DATA
     # ----------------------------------------
     # Set seeds for reproducibility
-    seed_everything(cfg.data.flow.random_state + cfg.training.run_number)
+    # Keep trajectories, observation noise, and the development split identical
+    # across the five network initializations. ``run_number`` is applied only to
+    # model initialization below.
+    seed_everything(cfg.data.flow.random_state)
 
-    eq, sol, dt = make_trajectories(cfg)
+    eq, sol, dt = make_trajectories(cfg, save_dir=cfg.data.cache_dir)
     values_raw = sol["values"]
 
     # Select which solution to use for noise scaling
@@ -67,7 +71,7 @@ def train_jacobians(cfg: DictConfig) -> None:
     ):
         temp_cfg = cfg.copy()
         temp_cfg.data.trajectory_params.model_to_load = "final"
-        _, sol_noise, _ = make_trajectories(temp_cfg)
+        _, sol_noise, _ = make_trajectories(temp_cfg, save_dir=cfg.data.cache_dir)
         raw_values_noise = sol_noise["values"]
 
     # ----------------------------------------
@@ -84,6 +88,9 @@ def train_jacobians(cfg: DictConfig) -> None:
     # ----------------------------------------
     # CREATE DATALOADERS
     # ----------------------------------------
+    # Re-seed here so the split is independent of whether trajectories came from
+    # cache or were freshly integrated.
+    seed_everything(cfg.data.flow.random_state)
     train_dataloader, val_dataloader, test_dataloader, trajs = create_dataloaders(
         cfg, values
     )
@@ -91,7 +98,7 @@ def train_jacobians(cfg: DictConfig) -> None:
     # ----------------------------------------
     # SET UP WANDB
     # ----------------------------------------
-    prompt_entity = cfg.wandb_entity is None
+    prompt_entity = cfg.wandb_entity is None and os.environ.get("WANDB_ENTITY") is None
     name, project, entity = setup_wandb(
         cfg,
         trajs,

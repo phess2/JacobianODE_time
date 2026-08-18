@@ -1,11 +1,14 @@
 # Base configuration for all data types
 # Data should be in format: (n_trials, n_timepoints, n_dimensions)
 
+cache_dir: null  # Optional trajectory cache separate from model/checkpoint output.
+
 flow:
   random_state: 42
 
 postprocessing:
   obs_noise: 0
+  scaled_obs_noise: null
   filter_data: false
   low_pass: 10
   high_pass: null

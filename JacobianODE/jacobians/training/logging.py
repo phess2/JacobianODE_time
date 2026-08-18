@@ -33,9 +33,9 @@ def make_run_info(cfg):
     ])
     if 'deriv_params' in cfg.model and cfg.model.deriv_params is not None:
         name = name + tuple([f"{key}_{value}" for key, value in cfg.model.deriv_params.items() if value is not None and key not in ['_target_', '_partial_', 'embedder_kwargs', 'input_dim', 'output_dim']])
-    name = name + tuple([f"{key}_{value}" for key, value in cfg.training.items() if key in ['batch_size', 'save_top_k']])
+    name = name + tuple([f"{key}_{value}" for key, value in cfg.training.items() if key in ['batch_size', 'save_top_k', 'run_number']])
     name = name + tuple([f"{key}_{value:.4f}" if key in ['obs_noise_scale', 'obs_noise_scale_validation'] else f"{key}_{value}" for key, value in cfg.training.lightning.items() if value is not None and key not in ['_target_', 'eq']])
-    name = (cfg.model.params._target_.split('.')[-1],) + name
+    name = (data_cls, cfg.model.params._target_.split('.')[-1]) + name
     name = name + tuple([f"{key}_{value:.4f}" if key in ['obs_noise'] else f"{key}_{value}" for key, value in cfg.data.postprocessing.items()])
     name = name + tuple([f"{key}_{value}" for key, value in cfg.data.train_test_params.items() if key in ("n_delays")])
     name = name + tuple([f"{key}_{value}" for key, value in cfg.data.train_test_params.items() if key in ("seq_length")])
@@ -43,8 +43,8 @@ def make_run_info(cfg):
         name = name + tuple([f"{key}_{value}" for key, value in cfg.data.trajectory_params.items() if key in ("n_periods", "pts_per_period", "standardize", "noise", "num_ics")])
     name = "__".join(name)
 
-    project = (data_cls,'JacobianODE')
-    project = "__".join(project)
+    default_project = "__".join((data_cls, "JacobianODE"))
+    project = os.environ.get("WANDB_PROJECT") or cfg.get("wandb_project") or default_project
 
     return name, project
 
@@ -131,7 +131,7 @@ def setup_wandb(
     name, project = make_run_info(cfg)
 
     # Handle entity/team name
-    entity = _resolve_entity(log, prompt_entity)
+    entity = _resolve_entity(log, prompt_entity, cfg.get("wandb_entity"))
 
     # Check for existing runs and increment version if needed
     name = _deduplicate_run_name(name, project, entity, log)
@@ -142,15 +142,14 @@ def setup_wandb(
 def _resolve_entity(
     log: Optional[logging.Logger],
     prompt_entity: bool,
+    configured_entity: Optional[str] = None,
 ) -> Optional[str]:
     """Resolve the W&B entity from environment or user input."""
-    entity = None
+    entity = os.environ.get("WANDB_ENTITY") or configured_entity
 
-    should_prompt = prompt_entity or os.environ.get("WANDB_PROMPT_ENTITY", "").lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+    should_prompt = (
+        prompt_entity and entity is None
+    ) or os.environ.get("WANDB_PROMPT_ENTITY", "").lower() in ("1", "true", "yes")
 
     if should_prompt:
         env_entity = os.environ.get("WANDB_ENTITY", None)
@@ -178,10 +177,6 @@ def _resolve_entity(
                 logger.info(msg)
         elif env_entity:
             entity = env_entity
-    else:
-        # Use environment variable if set, otherwise None (wandb will use default)
-        entity = os.environ.get("WANDB_ENTITY", None)
-
     return entity
 
 

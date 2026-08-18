@@ -58,7 +58,7 @@ def postprocess_data(
         )
         # Scale noise by average norm per dimension
         obs_noise = obs_noise * noise_scale_factor
-        cfg.data.postprocessing.obs_noise = obs_noise
+        cfg.data.postprocessing.scaled_obs_noise = obs_noise
         cfg.training.lightning.obs_noise_scale *= noise_scale_factor
 
     values = raw_values.copy() if isinstance(raw_values, np.ndarray) else raw_values.clone()

@@ -114,3 +114,38 @@ def create_dataloaders(
         logger.info(f"  Batch size: {batch_size}")
 
     return train_dataloader, val_dataloader, test_dataloader, trajs
+
+
+def create_heldout_test_dataloader(
+    cfg: DictConfig,
+    values: Union[np.ndarray, torch.Tensor, "TimeSeriesData"],
+    num_workers: int = 2,
+    persistent_workers: bool = True,
+    pin_memory: bool = True,
+) -> Tuple[DataLoader, Dict[str, Any]]:
+    """Create evaluation windows from all independent held-out trajectories."""
+    from .types import TimeSeriesData
+
+    if isinstance(values, TimeSeriesData):
+        values = values.values
+
+    _, _, test_dataset, trajs = generate_train_and_test_sets(
+        values,
+        seq_length=cfg.data.train_test_params.seq_length,
+        seq_spacing=cfg.data.heldout_test.seq_spacing,
+        train_percent=0.0,
+        test_percent=1.0,
+        split_by="time",
+        dtype=cfg.data.train_test_params.dtype,
+        delay_embedding_params=cfg.data.train_test_params.delay_embedding_params,
+        verbose=False,
+    )
+    test_dataloader = DataLoader(
+        test_dataset,
+        batch_size=cfg.training.batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        persistent_workers=persistent_workers and num_workers > 0,
+        pin_memory=pin_memory,
+    )
+    return test_dataloader, trajs

@@ -8,7 +8,8 @@ defaults:
 
 
 logger: wandb
-wandb_entity: JacobianODE
+wandb_entity: null  # Override with WANDB_ENTITY or on the Hydra CLI.
+wandb_project: null  # Override with WANDB_PROJECT or on the Hydra CLI.
 
 hydra:
   # mode: MULTIRUN

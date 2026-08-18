@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import pickle
+import tempfile
 from typing import Any, Dict, Optional, Tuple, Union
 
 import numpy as np
@@ -14,6 +16,34 @@ from omegaconf import DictConfig
 from ..custom_data import validate_data_shape
 
 logger = logging.getLogger(__name__)
+
+
+def _trajectory_cache_path(cfg: DictConfig, data_save_dir: str) -> str:
+    """Return a cache path that uniquely identifies generated trajectories."""
+    return os.path.join(
+        data_save_dir,
+        f"{cfg.data.flow._target_}_"
+        f"{cfg.data.trajectory_params.n_periods}periods_"
+        f"{cfg.data.trajectory_params.pts_per_period}ptsperperiod_"
+        f"{cfg.data.trajectory_params.method}_"
+        f"noise_{float(cfg.data.trajectory_params.noise):.2f}_"
+        f"num_ics_{cfg.data.trajectory_params.num_ics}_"
+        f"random_state_{cfg.data.flow.random_state}.pkl",
+    )
+
+
+def _atomic_pickle_dump(value: Any, filename: str) -> None:
+    """Write a pickle atomically so concurrent jobs cannot observe partial data."""
+    fd, temporary = tempfile.mkstemp(
+        dir=os.path.dirname(filename), prefix=f".{os.path.basename(filename)}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "wb") as file:
+            pickle.dump(value, file)
+        os.replace(temporary, filename)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def make_trajectories(
@@ -162,16 +192,7 @@ def make_dysts_trajectories(
     if save_file:
         os.makedirs(data_save_dir, exist_ok=True)
 
-    # Build filename from config parameters
-    filename = os.path.join(
-        data_save_dir,
-        f"{cfg.data.flow._target_}_"
-        f"{cfg.data.trajectory_params.n_periods}periods_"
-        f"{cfg.data.trajectory_params.pts_per_period}ptsperperiod_"
-        f"{cfg.data.trajectory_params.method}_"
-        f"noise_{float(cfg.data.trajectory_params.noise):.2f}_"
-        f"random_state_{cfg.data.flow.random_state}.pkl",
-    )
+    filename = _trajectory_cache_path(cfg, data_save_dir)
 
     if os.path.exists(filename):
         if verbose:
@@ -189,7 +210,31 @@ def make_dysts_trajectories(
         sol = eq.make_trajectory(**cfg.data.trajectory_params)
         dt = sol["dt"]
         if save_file:
-            with open(filename, "wb") as f:
-                pickle.dump({"eq": eq, "sol": sol, "dt": dt}, f)
+            _atomic_pickle_dump({"eq": eq, "sol": sol, "dt": dt}, filename)
 
     return eq, sol, dt
+
+
+def make_heldout_test_trajectories(
+    cfg: DictConfig,
+    save_dir: Optional[str] = None,
+    verbose: bool = False,
+) -> Tuple[Any, Dict[str, Any], float]:
+    """Generate the paper benchmark's independent, clean held-out trajectories.
+
+    The autonomous benchmark uses eight trajectories generated with seed 43. These
+    trajectories are kept separate from the 32 development trajectories and are not
+    passed through observation-noise postprocessing.
+    """
+    if cfg.data.data_type != "dysts":
+        raise ValueError("Held-out benchmark trajectories require data_type='dysts'")
+    if "heldout_test" not in cfg.data or not cfg.data.heldout_test.enabled:
+        raise ValueError("data.heldout_test.enabled must be true")
+    if float(cfg.data.heldout_test.obs_noise) != 0.0:
+        raise ValueError("Paper benchmark held-out trajectories must be clean")
+
+    test_cfg = copy.deepcopy(cfg)
+    test_cfg.data.flow.random_state = int(cfg.data.heldout_test.random_state)
+    test_cfg.data.trajectory_params.num_ics = int(cfg.data.heldout_test.num_ics)
+    test_cfg.data.trajectory_params.noise = 0.0
+    return make_dysts_trajectories(test_cfg, save_dir=save_dir, verbose=verbose)
