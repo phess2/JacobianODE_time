@@ -3,7 +3,7 @@ defaults:
   - linear_forced_short_resets
   - _self_
 
-# The launcher overrides both values together for 1x, 2x, 3x, 5x, and 10x.
+# The launcher overrides both values together for 1x, 2x, 3x, 5x, 10x, and 20x.
 data_scale_multiplier: 1
 
 data:
@@ -18,7 +18,7 @@ data:
 training:
   # 0.342 gives exactly 500 of the 1x dataset's 1,463 batches. Keeping the
   # fraction fixed scales the per-epoch budget with data volume and prevents
-  # the inherited integer cap from hiding most of the 5x/10x data.
+  # the inherited integer cap from hiding most of the 5x/10x/20x data.
   trainer_params:
     limit_train_batches: 0.342
   logger:

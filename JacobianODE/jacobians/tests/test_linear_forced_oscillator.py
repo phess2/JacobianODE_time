@@ -404,8 +404,10 @@ def test_training_data_scaling_config_preserves_method_and_scales_budget():
     windows_per_trajectory = 100 - int(scaling.data.train_test_params.seq_length)
     one_x_batches = int(np.ceil(312 * windows_per_trajectory / 16))
     ten_x_batches = int(np.ceil(3120 * windows_per_trajectory / 16))
+    twenty_x_batches = int(np.ceil(6240 * windows_per_trajectory / 16))
     assert int(one_x_batches * 0.342) == 500
     assert int(ten_x_batches * 0.342) == 5001
+    assert int(twenty_x_batches * 0.342) == 10003
 
 
 def test_hierarchical_short_reset_generation_is_exactly_nested():

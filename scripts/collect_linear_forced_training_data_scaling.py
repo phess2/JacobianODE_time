@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-SCALES = (1, 2, 3, 5, 10)
+SCALES = (1, 2, 3, 5, 10, 20)
 SEEDS = (0, 1, 2)
 ROOT = Path("outputs/linear_forced_oscillator/training_data_scaling")
 

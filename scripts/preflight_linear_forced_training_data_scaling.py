@@ -19,7 +19,7 @@ from JacobianODE.jacobians.data import (
 from JacobianODE.jacobians.data.splitting import get_start_indices
 
 
-SCALES = (1, 2, 3, 5, 10)
+SCALES = (1, 2, 3, 5, 10, 20)
 BASE_TRAJECTORIES = 312
 OUTPUT = Path(
     "outputs/linear_forced_oscillator/training_data_scaling/preflight.json"
@@ -123,14 +123,16 @@ def main() -> None:
     largest = datasets[max(SCALES)]
     for scale, values in datasets.items():
         if not np.array_equal(values, largest[: values.shape[0]]):
-            raise RuntimeError(f"Scale {scale}x is not an exact prefix of 10x")
+            raise RuntimeError(
+                f"Scale {scale}x is not an exact prefix of {max(SCALES)}x"
+            )
 
     payload = {
         "status": "passed",
         "observation_noise": 0.0,
         "process_noise": 0.0,
         "base_training_trajectories": BASE_TRAJECTORIES,
-        "hierarchy": "1x subset 2x subset 3x subset 5x subset 10x",
+        "hierarchy": "1x subset 2x subset 3x subset 5x subset 10x subset 20x",
         "limit_train_batches": 0.342,
         "validation_sha256": reference_validation_digest,
         "clean_heldout_sha256": heldout_digest,
