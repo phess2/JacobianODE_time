@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import logging
 import os
 import pickle
@@ -11,7 +13,7 @@ from typing import Any, Dict, Optional, Tuple, Union
 
 import numpy as np
 from hydra.utils import instantiate
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 from ..custom_data import validate_data_shape
 
@@ -20,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 def _trajectory_cache_path(cfg: DictConfig, data_save_dir: str) -> str:
     """Return a cache path that uniquely identifies generated trajectories."""
-    return os.path.join(
+    filename = os.path.join(
         data_save_dir,
         f"{cfg.data.flow._target_}_"
         f"{cfg.data.trajectory_params.n_periods}periods_"
@@ -30,6 +32,24 @@ def _trajectory_cache_path(cfg: DictConfig, data_save_dir: str) -> str:
         f"num_ics_{cfg.data.trajectory_params.num_ics}_"
         f"random_state_{cfg.data.flow.random_state}.pkl",
     )
+    if cfg.data.flow._target_.endswith(
+        (
+            "ForcedDuffing",
+            "LinearForcedOscillator",
+            "LinearForcedQuadratureOscillator",
+        )
+    ):
+        payload = {
+            "flow": OmegaConf.to_container(cfg.data.flow, resolve=True),
+            "trajectory_params": OmegaConf.to_container(
+                cfg.data.trajectory_params, resolve=True
+            ),
+        }
+        digest = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()[:12]
+        filename = filename.removesuffix(".pkl") + f"_config_{digest}.pkl"
+    return filename
 
 
 def _atomic_pickle_dump(value: Any, filename: str) -> None:
@@ -215,10 +235,52 @@ def make_dysts_trajectories(
     return eq, sol, dt
 
 
+def make_training_sampling_trajectories(
+    cfg: DictConfig,
+    save_dir: Optional[str] = None,
+    verbose: bool = False,
+    save_file: bool = True,
+) -> Tuple[Any, Dict[str, Any], float]:
+    """Generate an optional training-only trajectory-sampling condition.
+
+    The ordinary development trajectories remain available for an unchanged
+    validation split. Only the trajectory parameters nested under
+    ``data.training_sampling`` are overlaid for this independent training set.
+    """
+    sampling = cfg.data.get("training_sampling")
+    if sampling is None or not sampling.get("enabled", False):
+        raise ValueError("An enabled data.training_sampling configuration is required")
+    if cfg.data.data_type != "dysts":
+        raise ValueError("Training-only trajectory sampling requires data_type='dysts'")
+
+    training_cfg = copy.deepcopy(cfg)
+    training_cfg.data.trajectory_params = OmegaConf.merge(
+        OmegaConf.create(
+            OmegaConf.to_container(
+                training_cfg.data.trajectory_params,
+                resolve=True,
+            )
+        ),
+        OmegaConf.create(
+            OmegaConf.to_container(
+                sampling.trajectory_params,
+                resolve=True,
+            )
+        ),
+    )
+    return make_dysts_trajectories(
+        training_cfg,
+        save_dir=save_dir,
+        verbose=verbose,
+        save_file=save_file,
+    )
+
+
 def make_heldout_test_trajectories(
     cfg: DictConfig,
     save_dir: Optional[str] = None,
     verbose: bool = False,
+    heldout_config: Optional[DictConfig] = None,
 ) -> Tuple[Any, Dict[str, Any], float]:
     """Generate the paper benchmark's independent, clean held-out trajectories.
 
@@ -228,13 +290,18 @@ def make_heldout_test_trajectories(
     """
     if cfg.data.data_type != "dysts":
         raise ValueError("Held-out benchmark trajectories require data_type='dysts'")
-    if "heldout_test" not in cfg.data or not cfg.data.heldout_test.enabled:
-        raise ValueError("data.heldout_test.enabled must be true")
-    if float(cfg.data.heldout_test.obs_noise) != 0.0:
+    test_config = heldout_config or cfg.data.get("heldout_test")
+    if test_config is None or not test_config.enabled:
+        raise ValueError("An enabled held-out test configuration is required")
+    if float(test_config.obs_noise) != 0.0:
         raise ValueError("Paper benchmark held-out trajectories must be clean")
 
     test_cfg = copy.deepcopy(cfg)
-    test_cfg.data.flow.random_state = int(cfg.data.heldout_test.random_state)
-    test_cfg.data.trajectory_params.num_ics = int(cfg.data.heldout_test.num_ics)
+    test_cfg.data.flow.random_state = int(test_config.random_state)
+    test_cfg.data.trajectory_params.num_ics = int(test_config.num_ics)
     test_cfg.data.trajectory_params.noise = 0.0
+    if "initial_phase_range" in test_config:
+        test_cfg.data.trajectory_params.initial_phase_range = list(
+            test_config.initial_phase_range
+        )
     return make_dysts_trajectories(test_cfg, save_dir=save_dir, verbose=verbose)

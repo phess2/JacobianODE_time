@@ -8,5 +8,10 @@ params:
   residuals: False
   dropout: 0.0
   activation: 'silu'
+  # When true, learn only the top (dim-1) x dim block and append an exact zero row.
+  zero_final_jacobian_row: false
+  # Optional exact trailing rows for structured autonomous augmentations. When set,
+  # the MLP learns only the preceding rows. Mutually exclusive with the zero-row option.
+  fixed_final_jacobian_rows: null
   # activation: 'relu'
   # activation: 'elu'

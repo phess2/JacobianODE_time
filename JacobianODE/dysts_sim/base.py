@@ -339,6 +339,7 @@ class DynSys(BaseDyn):
         method="Radau",
         resample=True,
         pts_per_period=100,
+        resample_dt=None,
         return_times=False,
         standardize=False,
         # postprocess=True,
@@ -346,6 +347,7 @@ class DynSys(BaseDyn):
         num_ics=1,
         new_ic_mode='reference',
         traj_offset_sd=1,
+        initial_conditions=None,
         verbose=False, 
     ):
         """
@@ -364,6 +366,10 @@ class DynSys(BaseDyn):
                 rescalings to the integration coordinates
             noise (float): The amount of stochasticity in the integrated dynamics. This would correspond
                 to Brownian motion in the absence of any forcing.
+            initial_conditions (array-like, optional): Explicit initial conditions with
+                shape ``(num_ics, embedding_dimension)``. When supplied, these values
+                are used exactly and the automatic reference/random initial-condition
+                updates are disabled.
         
         Returns:
             sol (ndarray): A T x D trajectory
@@ -377,7 +383,7 @@ class DynSys(BaseDyn):
 
         if resample:
             # tlim = (self.period) * (n / pts_per_period)
-            n = n_periods * pts_per_period
+            n = int(n_periods * pts_per_period)
             tlim = self.period*n_periods
             # upscale_factor = (tlim / self.dt) / n
             upscale_factor = (self.period) / (pts_per_period * self.dt)
@@ -389,9 +395,37 @@ class DynSys(BaseDyn):
                 warnings.warn(
                     f"New simulation timescale is more than 10000 times the original dt; scale factor {upscale_factor}"
                 )
-            tpts = np.linspace(0, tlim, n)
+            if resample_dt is None:
+                tpts = np.linspace(0, tlim, n)
+            else:
+                if float(resample_dt) <= 0.0:
+                    raise ValueError("resample_dt must be positive")
+                tpts = np.arange(n) * float(resample_dt)
             
-        ics = self.ic.copy()
+        explicit_ics = initial_conditions is not None
+        ics = np.asarray(initial_conditions if explicit_ics else self.ic).copy()
+        if explicit_ics:
+            if ics.ndim == 1:
+                if num_ics != 1:
+                    raise ValueError(
+                        "A one-dimensional initial_conditions value requires num_ics=1"
+                    )
+            elif ics.ndim == 2:
+                if ics.shape[0] != num_ics:
+                    raise ValueError(
+                        "initial_conditions first dimension must equal num_ics "
+                        f"({ics.shape[0]} != {num_ics})"
+                    )
+            else:
+                raise ValueError(
+                    "initial_conditions must have shape (dimension,) or "
+                    "(num_ics, dimension)"
+                )
+            if ics.shape[-1] != self.embedding_dimension:
+                raise ValueError(
+                    "initial_conditions last dimension must match the system "
+                    f"embedding dimension ({ics.shape[-1]} != {self.embedding_dimension})"
+                )
         if num_ics > 1:
             if len(np.array(ics).shape) == 1:
                 ics = np.vstack([ics, np.zeros((num_ics - 1, len(ics)))])
@@ -430,7 +464,7 @@ class DynSys(BaseDyn):
                 # select the next initial condition so it's on the attractor
                 low = int(len(tpts)/4)
                 high = len(tpts)
-                if i < len(ics) - 1:
+                if i < len(ics) - 1 and not explicit_ics:
                     if self.name == 'LorotkaVoltarneodo':
                         selected_ind = 0
                     else:

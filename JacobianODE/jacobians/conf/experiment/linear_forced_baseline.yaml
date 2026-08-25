@@ -1,0 +1,55 @@
+# @package _global_
+defaults:
+  - override /data: linear_forced_oscillator
+  - override /model: mlp
+
+wandb_project: JacobianODE-linear-forced-baseline
+wandb_entity: phess2-massac
+
+data:
+  cache_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/data
+  trajectory_params:
+    noise: 0.0
+  postprocessing:
+    obs_noise: 0.0
+
+model:
+  params:
+    zero_final_jacobian_row: true
+
+training:
+  run_number: 0
+  lightning:
+    direct: true
+    loop_closure_training: true
+    loop_closure_weight: 1.0e-4
+    jac_penalty: 0.0
+  logger:
+    save_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/baseline/seed_${training.run_number}/artifacts
+    log_model: true
+    group: linear-forced-clean-baseline
+    job_type: baseline-evaluation
+
+evaluation:
+  run_heldout_after_fit: true
+  test_conditions:
+    clean_heldout:
+      enabled: true
+      random_state: 43
+      num_ics: 8
+      obs_noise: 0.0
+      seq_spacing: 10
+  diagnostic_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/baseline/seed_${training.run_number}/diagnostics
+  results_output: ${oc.env:PWD}/outputs/linear_forced_oscillator/baseline/seed_${training.run_number}/results.json
+
+hydra:
+  run:
+    dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/baseline/seed_${training.run_number}/hydra
+  launcher:
+    cpus_per_task: 4
+    mem_gb: 32
+    timeout_min: 240
+    gpus_per_node: 1
+    tasks_per_node: 1
+    nodes: 1
+    partition: ou_bcs_normal

@@ -1,0 +1,44 @@
+# @package _global_
+defaults:
+  - override /data: forced_duffing_paper
+  - override /model: mlp
+
+wandb_project: JacobianODE-nonautonomous-duffing-paper-match
+wandb_entity: phess2-massac
+
+data:
+  cache_dir: ${oc.env:PWD}/outputs/nonautonomous_duffing_paper_match/data
+  postprocessing:
+    obs_noise: 0.01
+
+training:
+  run_number: 0
+  lightning:
+    direct: true
+    loop_closure_training: true
+    loop_closure_weight: 1.0e-3
+    jac_penalty: 0.0
+  logger:
+    save_dir: ${oc.env:PWD}/outputs/nonautonomous_duffing_paper_match/tuning/noise_${data.postprocessing.obs_noise}/lambda_${training.lightning.loop_closure_weight}/seed_${training.run_number}/artifacts
+    log_model: true
+    group: forced-duffing-paper-match-lambda-selection
+    job_type: tuning
+
+# Selection uses only the seed-42 26/6 development split. The independent,
+# clean seed-43 trajectories are untouched until final evaluation.
+evaluation:
+  run_heldout_after_fit: false
+
+hydra:
+  sweep:
+    dir: ${oc.env:PWD}/outputs/nonautonomous_duffing_paper_match/tuning/noise_${data.postprocessing.obs_noise}
+    subdir: lambda_${training.lightning.loop_closure_weight}/seed_${training.run_number}
+  launcher:
+    cpus_per_task: 4
+    mem_gb: 32
+    timeout_min: 120
+    gpus_per_node: 1
+    tasks_per_node: 1
+    nodes: 1
+    partition: ou_bcs_normal
+    exclude: node3806

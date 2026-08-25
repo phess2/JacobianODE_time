@@ -72,12 +72,46 @@ class MLP(nn.Module):
             residuals=False, 
             dropout=0.0, 
             activation='relu', 
+            zero_final_jacobian_row=False,
+            fixed_final_jacobian_rows=None,
         ):
         super(MLP, self).__init__()
 
         self.residuals = residuals
         self.dropout = dropout
         self.activation = activation
+        self.zero_final_jacobian_row = zero_final_jacobian_row
+        self.output_dim = output_dim
+        if zero_final_jacobian_row and fixed_final_jacobian_rows is not None:
+            raise ValueError(
+                "zero_final_jacobian_row and fixed_final_jacobian_rows are mutually exclusive"
+            )
+        if fixed_final_jacobian_rows is not None:
+            fixed_rows = torch.as_tensor(fixed_final_jacobian_rows, dtype=torch.float32)
+            if fixed_rows.ndim != 2 or fixed_rows.shape[1] != input_dim:
+                raise ValueError(
+                    "fixed_final_jacobian_rows must have shape (n_fixed_rows, input_dim)"
+                )
+            if fixed_rows.shape[0] <= 0 or fixed_rows.shape[0] >= input_dim:
+                raise ValueError(
+                    "fixed_final_jacobian_rows must fix between one and input_dim-1 rows"
+                )
+            if output_dim != input_dim**2:
+                raise ValueError(
+                    "A structured Jacobian MLP requires output_dim=input_dim**2"
+                )
+            self.register_buffer("fixed_final_jacobian_rows", fixed_rows)
+            learned_output_dim = (input_dim - fixed_rows.shape[0]) * input_dim
+        else:
+            self.fixed_final_jacobian_rows = None
+        if zero_final_jacobian_row:
+            if output_dim != input_dim**2:
+                raise ValueError(
+                    "A structured Jacobian MLP requires output_dim=input_dim**2"
+                )
+            learned_output_dim = (input_dim - 1) * input_dim
+        elif fixed_final_jacobian_rows is None:
+            learned_output_dim = output_dim
 
         self.layers = nn.ModuleList()
         
@@ -100,7 +134,7 @@ class MLP(nn.Module):
                 self.layers.extend(self._create_layer_with_residuals(self.hidden_dims[i-1], self.hidden_dims[i], layer_idx=i))
 
             # Add output layer
-            self.layers.extend(self._create_layer(self.hidden_dims[-1], output_dim, activation=None, dropout=0.0, no_activation=True, layer_idx=num_layers))
+            self.layers.extend(self._create_layer(self.hidden_dims[-1], learned_output_dim, activation=None, dropout=0.0, no_activation=True, layer_idx=num_layers))
         else:
             # Add input layer
 
@@ -111,7 +145,7 @@ class MLP(nn.Module):
                 self.layers.extend(self._create_layer(self.hidden_dims[i-1], self.hidden_dims[i], layer_idx=i))
 
             # Add output layer
-            self.layers.extend(self._create_layer(self.hidden_dims[-1], output_dim, activation=None, dropout=0.0, no_activation=True, layer_idx=num_layers))
+            self.layers.extend(self._create_layer(self.hidden_dims[-1], learned_output_dim, activation=None, dropout=0.0, no_activation=True, layer_idx=num_layers))
 
         self.MODEL_TYPE = 'MLP'
         
@@ -147,7 +181,7 @@ class MLP(nn.Module):
                 dropout=dropout
             )
         ]
-    
+
     def _create_layer(self, in_dim, out_dim, activation=None, dropout=None, no_activation=False, layer_idx=None):
         """Create a standard neural network layer.
 
@@ -188,6 +222,29 @@ class MLP(nn.Module):
         """
         for layer in self.layers:
             x = layer(x)
+        if self.zero_final_jacobian_row or self.fixed_final_jacobian_rows is not None:
+            fixed_row_count = (
+                1
+                if self.zero_final_jacobian_row
+                else int(self.fixed_final_jacobian_rows.shape[0])
+            )
+            learned_rows = x.reshape(
+                *x.shape[:-1], self.input_dim - fixed_row_count, self.input_dim
+            )
+            if self.zero_final_jacobian_row:
+                fixed_rows = torch.zeros(
+                    *learned_rows.shape[:-2],
+                    1,
+                    self.input_dim,
+                    dtype=learned_rows.dtype,
+                    device=learned_rows.device,
+                )
+            else:
+                fixed_rows = self.fixed_final_jacobian_rows.to(
+                    dtype=learned_rows.dtype,
+                    device=learned_rows.device,
+                ).expand(*learned_rows.shape[:-2], -1, -1)
+            x = torch.cat((learned_rows, fixed_rows), dim=-2).flatten(-2)
         return x
     
     # implement forward but with teacher forcing
@@ -280,4 +337,3 @@ class LitMLP(LitBase):
             print(f"Parameter: {name}, device: {param.device}")
         for name, buf in model.named_buffers():
             print(f"Buffer: {name}, device: {buf.device}")
-    

@@ -1,0 +1,40 @@
+# @package _global_
+defaults:
+  - override /data: forced_duffing
+  - override /model: mlp
+
+wandb_project: JacobianODE-nonautonomous-duffing
+
+data:
+  cache_dir: ${oc.env:PWD}/outputs/nonautonomous_duffing/data
+
+training:
+  run_number: 0
+  lightning:
+    direct: true
+    loop_closure_training: true
+    loop_closure_weight: 1.0e-3
+    jac_penalty: 0.0
+  logger:
+    save_dir: ${oc.env:PWD}/outputs/nonautonomous_duffing/smoke/lambda_${training.lightning.loop_closure_weight}/seed_${training.run_number}/artifacts
+    log_model: true
+    group: forced-duffing-smoke
+    job_type: training
+
+evaluation:
+  run_heldout_after_fit: true
+  diagnostic_plot: ${oc.env:PWD}/outputs/nonautonomous_duffing/smoke/lambda_${training.lightning.loop_closure_weight}/seed_${training.run_number}/forced_duffing_trajectories.png
+  verification_report: ${oc.env:PWD}/outputs/nonautonomous_duffing/smoke/lambda_${training.lightning.loop_closure_weight}/seed_${training.run_number}/verification.json
+
+hydra:
+  sweep:
+    dir: ${oc.env:PWD}/outputs/nonautonomous_duffing/smoke
+    subdir: lambda_${training.lightning.loop_closure_weight}/seed_${training.run_number}
+  launcher:
+    cpus_per_task: 4
+    mem_gb: 32
+    timeout_min: 120
+    gpus_per_node: 1
+    tasks_per_node: 1
+    nodes: 1
+    partition: ou_bcs_high

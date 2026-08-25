@@ -41,6 +41,8 @@ def make_run_info(cfg):
     name = name + tuple([f"{key}_{value}" for key, value in cfg.data.train_test_params.items() if key in ("seq_length")])
     if 'trajectory_params' in cfg.data:
         name = name + tuple([f"{key}_{value}" for key, value in cfg.data.trajectory_params.items() if key in ("n_periods", "pts_per_period", "standardize", "noise", "num_ics")])
+    if cfg.get("data_scale_multiplier") is not None:
+        name = name + (f"data_scale_{int(cfg.data_scale_multiplier)}x",)
     name = "__".join(name)
 
     default_project = "__".join((data_cls, "JacobianODE"))

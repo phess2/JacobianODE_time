@@ -1,0 +1,31 @@
+# @package _global_
+defaults:
+  - linear_forced_short_resets
+  - _self_
+
+data:
+  training_sampling:
+    description: matched_xv_anchor_branching
+    max_train_samples: 22500
+    trajectory_params:
+      num_ics: 300
+      anchor_count: 60
+      include_anchor: true
+      branching_directions: [x, v]
+      branching_perturbations:
+        x: 0.027
+        v: 0.028
+
+training:
+  logger:
+    save_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/geometry/xv/seed_${training.run_number}/artifacts
+    group: linear-forced-local-geometry
+    job_type: xv-branched
+
+evaluation:
+  diagnostic_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/geometry/xv/seed_${training.run_number}/diagnostics
+  results_output: ${oc.env:PWD}/outputs/linear_forced_oscillator/geometry/xv/seed_${training.run_number}/results.json
+
+hydra:
+  run:
+    dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/geometry/xv/seed_${training.run_number}/hydra

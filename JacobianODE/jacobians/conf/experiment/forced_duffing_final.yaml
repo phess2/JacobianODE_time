@@ -1,0 +1,83 @@
+# @package _global_
+defaults:
+  - override /data: forced_duffing
+  - override /model: mlp
+
+wandb_project: JacobianODE-nonautonomous-duffing
+wandb_entity: phess2-massac
+
+data:
+  cache_dir: ${oc.env:PWD}/outputs/nonautonomous_duffing/data
+  trajectory_params:
+    # Half-open initial forcing-phase range, phi = omega*t mod 2*pi.
+    initial_phase_range: [0.0, 3.141592653589793]
+  postprocessing:
+    obs_noise: 0.01
+
+training:
+  run_number: 0
+  lightning:
+    direct: true
+    loop_closure_training: true
+    loop_closure_weight: 1.0e-4
+    jac_penalty: 0.0
+  logger:
+    save_dir: ${oc.env:PWD}/outputs/nonautonomous_duffing/final/noise_${data.postprocessing.obs_noise}/seed_${training.run_number}/artifacts
+    log_model: true
+    group: forced-duffing-final-multiseed-phase-halfcycle-v1
+    job_type: final-evaluation
+
+evaluation:
+  run_heldout_after_fit: true
+  selected_lambda_provenance:
+    selection_rule: paper_C1_C2_C3_then_lowest_validation_trajectory_loss
+    reports:
+      noise_0.01: outputs/nonautonomous_duffing/tuning/selection/noise_0.01.json
+      noise_0.05: outputs/nonautonomous_duffing/tuning/selection/noise_0.05.json
+      noise_0.1: outputs/nonautonomous_duffing/tuning/selection/noise_0.1.json
+    selected_wandb_runs:
+      noise_0.01: 9lcfvv33
+      noise_0.05: 106ct4ta
+      noise_0.1: ml8d2wny
+    selected_lambdas:
+      noise_0.01: 1.0e-4
+      noise_0.05: 1.0
+      noise_0.1: 1.0
+  forcing_phase_split:
+    definition: phi = omega*t mod 2*pi
+    units: radians
+    interval_convention: half-open
+    period: 6.283185307179586
+    training_initial_phase_range: ${data.trajectory_params.initial_phase_range}
+    ordinary_initial_phase_range: ${evaluation.test_conditions.ordinary_heldout.initial_phase_range}
+    heldout_initial_phase_range: ${evaluation.test_conditions.heldout_phase.initial_phase_range}
+    caveat: trajectories span 12 periods and therefore traverse all forcing phases after initialization
+  test_conditions:
+    ordinary_heldout:
+      enabled: true
+      random_state: 43
+      num_ics: 8
+      obs_noise: 0.0
+      seq_spacing: 10
+      initial_phase_range: [0.0, 3.141592653589793]
+    heldout_phase:
+      enabled: true
+      random_state: 43
+      num_ics: 8
+      obs_noise: 0.0
+      seq_spacing: 10
+      initial_phase_range: [3.141592653589793, 6.283185307179586]
+  diagnostic_dir: ${oc.env:PWD}/outputs/nonautonomous_duffing/final/noise_${data.postprocessing.obs_noise}/seed_${training.run_number}/diagnostics
+  results_output: ${oc.env:PWD}/outputs/nonautonomous_duffing/final/noise_${data.postprocessing.obs_noise}/seed_${training.run_number}/results.json
+
+hydra:
+  run:
+    dir: ${oc.env:PWD}/outputs/nonautonomous_duffing/final/noise_${data.postprocessing.obs_noise}/seed_${training.run_number}/hydra
+  launcher:
+    cpus_per_task: 4
+    mem_gb: 32
+    timeout_min: 240
+    gpus_per_node: 1
+    tasks_per_node: 1
+    nodes: 1
+    partition: ou_bcs_normal

@@ -13,6 +13,10 @@ from typing import Any, Callable, Optional, Union, Tuple
 
 from .jacobianODE import JacobianODE, JacobianODEint
 from .metrics import mase, mse, r2_score, smape
+from .nonautonomous import (
+    compute_augmented_jacobian_metrics,
+    compute_explicit_forcing_jacobian_metrics,
+)
 from .teacher_forcing import get_alpha_exact, get_alpha_explogapprox, get_alpha_lyap
 
 
@@ -22,6 +26,50 @@ METRIC_DICT = {
     'r2_score': r2_score,
     'smape': smape,
 }
+
+
+def _test_metric_prefix(condition_names, dataloader_idx):
+    """Return a stable metric namespace for one held-out condition."""
+    if condition_names is None:
+        return "test"
+    if dataloader_idx >= len(condition_names):
+        raise IndexError("Test dataloader index has no condition name")
+    return f"test/{condition_names[dataloader_idx]}"
+
+
+def _add_observation_noise(batch, scale, *, noise_indices=None, time_index=None):
+    """Add sample noise to selected coordinates while preserving the clock."""
+    if scale == 0:
+        return batch
+    if noise_indices is None:
+        noise_indices = list(range(batch.shape[-1]))
+    else:
+        noise_indices = [int(index) for index in noise_indices]
+    if time_index is not None and int(time_index) in noise_indices:
+        raise ValueError("Training perturbation indices must exclude augmented time")
+    noise = torch.zeros_like(batch)
+    noise[..., noise_indices] = torch.randn_like(batch[..., noise_indices]) * scale
+    if time_index is not None:
+        noise[..., time_index] = 0.0
+    return batch + noise
+
+
+def _prepare_trajectory_inputs(
+    batch,
+    scale,
+    *,
+    noise_indices=None,
+    time_index=None,
+):
+    """Return a perturbed model input and an unchanged clean trajectory label."""
+    label = batch.detach().clone()
+    perturbed = _add_observation_noise(
+        batch,
+        scale,
+        noise_indices=noise_indices,
+        time_index=time_index,
+    )
+    return perturbed, label
 
 def make_loops(pts, n_loops, n_loop_pts=0):
     """Generate loop trajectories by randomly sampling and concatenating points.
@@ -218,6 +266,7 @@ class LitBase(L.LightningModule):
                     loss_func='mse',
                     alpha_hal=0.1,
                     obs_noise_scale=0.0,
+                    training_perturbation_fraction=None,
                     log_interval=1,
                     jac_loss_interval=1,
                     alpha_teacher_forcing=1,
@@ -274,6 +323,7 @@ class LitBase(L.LightningModule):
             raise ValueError(f"Loss function {loss_func} not implemented")
  
         self.obs_noise_scale = obs_noise_scale
+        self.training_perturbation_fraction = training_perturbation_fraction
         self.log_interval = log_interval
         self.jac_loss_interval = jac_loss_interval
 
@@ -418,8 +468,22 @@ class LitBase(L.LightningModule):
         alpha = alpha_teacher_forcing
 
         batch = batch.type(self.dtype)
-        label = batch.detach().clone() # Detach to prevent gradient flow through label
-        batch = batch + (torch.randn(*batch.shape)*obs_noise_scale).type(batch.dtype).to(batch.device)
+        time_index = (
+            int(self.eq.time_index)
+            if self.eq is not None and hasattr(self.eq, "time_index")
+            else None
+        )
+        noise_indices = (
+            list(range(int(self.eq.physical_state_dim)))
+            if self.eq is not None and hasattr(self.eq, "physical_state_dim")
+            else None
+        )
+        batch, label = _prepare_trajectory_inputs(
+            batch,
+            obs_noise_scale,
+            noise_indices=noise_indices,
+            time_index=time_index,
+        )
 
         # sample traj_init_steps as an integer between min_traj_init_steps and max_traj_init_steps inclusive
         if 'traj_init_steps' not in jacobianODEint_kwargs:
@@ -482,6 +546,16 @@ class LitBase(L.LightningModule):
             metric_vals = {}
             metric_vals['mase'] = mase(label_cropped, outputs_cropped)
             metric_vals['r2_score'] = r2_score(label_cropped, outputs_cropped)
+
+        if self.eq is not None and hasattr(self.eq, "physical_state_dim"):
+            physical_dim = self.eq.physical_state_dim
+            physical_label = label_cropped[..., :physical_dim]
+            physical_outputs = outputs_cropped[..., :physical_dim]
+            metric_vals['physical_mse'] = mse(physical_label, physical_outputs)
+            metric_vals['physical_mase'] = mase(physical_label, physical_outputs)
+            metric_vals['physical_r2_score'] = r2_score(
+                physical_label, physical_outputs
+            )
 
         return {'loss': loss, 'metric_vals': metric_vals, 'outputs': outputs}
     
@@ -816,6 +890,14 @@ class LitBase(L.LightningModule):
             self.log(f"train jac loss", jac_loss, on_step=on_step, on_epoch=on_epoch, sync_dist=sync_dist)
             self.log(f"train jac r2_score", r2_score(jacs_true_cpu.flatten(), jacs_pred_cpu.flatten()), 
                     on_step=on_step, on_epoch=on_epoch, sync_dist=sync_dist, prog_bar=prog_bar)
+            self._log_augmented_jacobian_metrics(
+                "train",
+                jacs_true_cpu,
+                jacs_pred_cpu,
+                on_step=on_step,
+                on_epoch=on_epoch,
+                sync_dist=sync_dist,
+            )
             # self.log(f"train jac nuclear norm loss", torch.norm(jacs_pred.to(batch.device) - jacs_true.to(batch.device), p='nuc', dim=(-2, -1)).mean(), on_step=on_step, on_epoch=on_epoch, sync_dist=sync_dist)
 
     def log_validation_metrics(self, val_rets, batch, sync_dist=True, val_loop_closure=None):
@@ -866,6 +948,172 @@ class LitBase(L.LightningModule):
                     r2_score(jacs_true_cpu.flatten(), jacs_pred_cpu.flatten()), 
                     sync_dist=sync_dist, 
                     add_dataloader_idx=False)
+            self._log_augmented_jacobian_metrics(
+                "val",
+                jacs_true_cpu,
+                jacs_pred_cpu,
+                sync_dist=sync_dist,
+                add_dataloader_idx=False,
+            )
+
+    def _log_augmented_jacobian_metrics(self, prefix, jacs_true, jacs_pred, **log_kwargs):
+        """Log partitioned Jacobian metrics when the equation declares augmentation."""
+        if self.eq is None:
+            return
+        if hasattr(self.eq, "time_index"):
+            metric_values = compute_augmented_jacobian_metrics(
+                jacs_true,
+                jacs_pred,
+                physical_state_dim=self.eq.physical_state_dim,
+                time_index=self.eq.time_index,
+                forcing_index=self.eq.forcing_jacobian_index,
+            )
+        elif hasattr(self.eq, "forcing_input_index"):
+            metric_values = compute_explicit_forcing_jacobian_metrics(
+                jacs_true,
+                jacs_pred,
+                physical_state_dim=self.eq.physical_state_dim,
+                forcing_input_index=self.eq.forcing_input_index,
+                forcing_index=self.eq.forcing_jacobian_index,
+                fixed_row_indices=self.eq.fixed_jacobian_row_indices,
+            )
+        else:
+            return
+        for metric_name, metric_value in metric_values.items():
+            self.log(
+                f"{prefix} jac {metric_name}",
+                metric_value,
+                **log_kwargs,
+            )
+
+    def test_step(self, batch, batch_idx=0, dataloader_idx=0):
+        """Evaluate free-running, persistence, and augmented Jacobian metrics."""
+        batch = batch.type(self.dtype)
+        prefix = _test_metric_prefix(
+            getattr(self, "test_condition_names", None), dataloader_idx
+        )
+        free_run = self.trajectory_model_step(
+            batch,
+            batch_idx,
+            dataloader_idx,
+            all_metrics=True,
+            alpha_teacher_forcing=0,
+            obs_noise_scale=0,
+        )
+        one_step = self.trajectory_model_step(
+            batch,
+            batch_idx,
+            dataloader_idx,
+            alpha_teacher_forcing=1,
+            obs_noise_scale=0,
+        )
+        batch_size = batch.shape[0]
+        self.log(
+            f"{prefix}/trajectory/free_run_mse",
+            free_run["loss"],
+            on_step=False,
+            on_epoch=True,
+            batch_size=batch_size,
+            add_dataloader_idx=False,
+        )
+        self.log(
+            f"{prefix}/trajectory/one_step_mse",
+            one_step["loss"],
+            on_step=False,
+            on_epoch=True,
+            batch_size=batch_size,
+            add_dataloader_idx=False,
+        )
+        for metric_name, metric_value in free_run["metric_vals"].items():
+            self.log(
+                f"{prefix}/trajectory/{metric_name}",
+                metric_value,
+                on_step=False,
+                on_epoch=True,
+                batch_size=batch_size,
+                add_dataloader_idx=False,
+            )
+
+        full_persistence = mse(batch[..., 1:, :], batch[..., :-1, :])
+        self.log(
+            f"{prefix}/persistence/full_mse",
+            full_persistence,
+            on_step=False,
+            on_epoch=True,
+            batch_size=batch_size,
+            add_dataloader_idx=False,
+        )
+
+        if self.eq is not None and hasattr(self.eq, "physical_state_dim"):
+            physical_dim = self.eq.physical_state_dim
+            start = self.jacobianODEint_kwargs.get("traj_init_steps", 2) if self.direct else 1
+            physical_target = batch[..., start:, :physical_dim]
+            physical_one_step = one_step["outputs"][..., start:, :physical_dim]
+            physical_free_run = free_run["outputs"][..., start:, :physical_dim]
+            physical_persistence = mse(
+                batch[..., 1:, :physical_dim], batch[..., :-1, :physical_dim]
+            )
+            for name, value in (
+                (f"{prefix}/trajectory/physical_one_step_mse", mse(physical_target, physical_one_step)),
+                (f"{prefix}/trajectory/physical_free_run_mse", mse(physical_target, physical_free_run)),
+                (f"{prefix}/persistence/physical_mse", physical_persistence),
+            ):
+                self.log(
+                    name,
+                    value,
+                    on_step=False,
+                    on_epoch=True,
+                    batch_size=batch_size,
+                    add_dataloader_idx=False,
+                )
+
+        if self.eq is not None and (
+            hasattr(self.eq, "time_index")
+            or hasattr(self.eq, "forcing_input_index")
+        ):
+            true_jacs = self.get_true_jacs(batch)
+            pred_jacs = self.get_pred_jacs(batch)
+            if not hasattr(self, "_test_jacobian_accumulators"):
+                self._test_jacobian_accumulators = {}
+            if batch_idx == 0:
+                self._test_jacobian_accumulators[dataloader_idx] = ([], [])
+            true_batches, pred_batches = self._test_jacobian_accumulators[dataloader_idx]
+            true_batches.append(np.asarray(true_jacs))
+            pred_batches.append(pred_jacs.detach().cpu().numpy())
+
+            num_batches = self.trainer.num_test_batches[dataloader_idx]
+            if batch_idx + 1 == int(num_batches):
+                all_true = np.concatenate(true_batches, axis=0)
+                all_pred = np.concatenate(pred_batches, axis=0)
+                if hasattr(self.eq, "time_index"):
+                    metric_values = compute_augmented_jacobian_metrics(
+                        all_true,
+                        all_pred,
+                        physical_state_dim=self.eq.physical_state_dim,
+                        time_index=self.eq.time_index,
+                        forcing_index=self.eq.forcing_jacobian_index,
+                    )
+                else:
+                    metric_values = compute_explicit_forcing_jacobian_metrics(
+                        all_true,
+                        all_pred,
+                        physical_state_dim=self.eq.physical_state_dim,
+                        forcing_input_index=self.eq.forcing_input_index,
+                        forcing_index=self.eq.forcing_jacobian_index,
+                        fixed_row_indices=self.eq.fixed_jacobian_row_indices,
+                    )
+                for metric_name, metric_value in metric_values.items():
+                    self.log(
+                        f"{prefix}/jacobian/{metric_name}",
+                        metric_value,
+                        on_step=False,
+                        on_epoch=True,
+                        batch_size=all_true.shape[0],
+                        add_dataloader_idx=False,
+                    )
+                del self._test_jacobian_accumulators[dataloader_idx]
+
+        return free_run["loss"]
 
     def calc_metrics(self, y_true, y_pred):
         """Calculate various metrics between true and predicted values.

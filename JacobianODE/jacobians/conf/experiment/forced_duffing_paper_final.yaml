@@ -1,0 +1,64 @@
+# @package _global_
+defaults:
+  - override /data: forced_duffing_paper
+  - override /model: mlp
+
+wandb_project: JacobianODE-nonautonomous-duffing-paper-match
+wandb_entity: phess2-massac
+
+data:
+  cache_dir: ${oc.env:PWD}/outputs/nonautonomous_duffing_paper_match/data
+  postprocessing:
+    obs_noise: 0.01
+
+training:
+  run_number: 0
+  lightning:
+    direct: true
+    loop_closure_training: true
+    loop_closure_weight: 0.0
+    jac_penalty: 0.0
+  logger:
+    save_dir: ${oc.env:PWD}/outputs/nonautonomous_duffing_paper_match/final/noise_${data.postprocessing.obs_noise}/seed_${training.run_number}/artifacts
+    log_model: true
+    group: forced-duffing-paper-match-final-multiseed
+    job_type: final-evaluation
+
+evaluation:
+  run_heldout_after_fit: true
+  selected_lambda_provenance:
+    selection_rule: paper_C1_C2_C3_then_lowest_validation_trajectory_loss
+    reports:
+      noise_0.01: outputs/nonautonomous_duffing_paper_match/tuning/selection/noise_0.01.json
+      noise_0.05: outputs/nonautonomous_duffing_paper_match/tuning/selection/noise_0.05.json
+      noise_0.1: outputs/nonautonomous_duffing_paper_match/tuning/selection/noise_0.1.json
+    selected_wandb_runs:
+      noise_0.01: 6af8bg6g
+      noise_0.05: x8gm73m4
+      noise_0.1: k09x2qvs
+    selected_lambdas:
+      noise_0.01: 0.0
+      noise_0.05: 1.0e-6
+      noise_0.1: 1.0e-6
+  test_conditions:
+    clean_heldout:
+      enabled: true
+      random_state: 43
+      num_ics: 8
+      obs_noise: 0.0
+      seq_spacing: 10
+  diagnostic_dir: ${oc.env:PWD}/outputs/nonautonomous_duffing_paper_match/final/noise_${data.postprocessing.obs_noise}/seed_${training.run_number}/diagnostics
+  results_output: ${oc.env:PWD}/outputs/nonautonomous_duffing_paper_match/final/noise_${data.postprocessing.obs_noise}/seed_${training.run_number}/results.json
+
+hydra:
+  run:
+    dir: ${oc.env:PWD}/outputs/nonautonomous_duffing_paper_match/final/noise_${data.postprocessing.obs_noise}/seed_${training.run_number}/hydra
+  launcher:
+    cpus_per_task: 4
+    mem_gb: 32
+    timeout_min: 240
+    gpus_per_node: 1
+    tasks_per_node: 1
+    nodes: 1
+    partition: ou_bcs_normal
+    exclude: node3806

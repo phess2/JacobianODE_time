@@ -20,6 +20,7 @@ def postprocess_data(
     raw_values_to_use_for_noise: Optional[Union[np.ndarray, torch.Tensor]] = None,
     scale_noise: bool = True,
     dt: Optional[float] = None,
+    scale_training_perturbation: bool = True,
 ) -> Union[np.ndarray, torch.Tensor]:
     """Post-process trajectory data by adding noise and/or filtering.
 
@@ -33,6 +34,10 @@ def postprocess_data(
             Defaults to None.
         scale_noise: Whether to scale noise based on data magnitude. Defaults to True.
         dt: Time step for filtering. Required if filter_data is True. Defaults to None.
+        scale_training_perturbation: Whether to convert the configured nominal
+            training perturbation fraction to an absolute scale using this
+            signal. Replacement training sets should set this to false for the
+            reference data and true for the actual training data.
 
     Returns:
         Processed trajectory values with same type as input.
@@ -46,6 +51,19 @@ def postprocess_data(
         sqrt(n_dim) to make it dimension-independent.
     """
     obs_noise = cfg.data.postprocessing.obs_noise
+    noise_scale_indices = cfg.data.postprocessing.get("noise_scale_indices")
+    noise_apply_indices = cfg.data.postprocessing.get("noise_apply_indices")
+    augmentation = cfg.data.get("augmentation")
+    time_index = None
+    if augmentation is not None and augmentation.get("enabled", False):
+        time_index = int(augmentation.time_index)
+        physical_indices = list(range(int(augmentation.physical_state_dim)))
+        if noise_scale_indices is None:
+            noise_scale_indices = physical_indices
+        if noise_apply_indices is None:
+            noise_apply_indices = physical_indices
+        if time_index in noise_apply_indices:
+            raise ValueError("Observation noise must not be applied to augmented time")
 
     if scale_noise:
         if raw_values_to_use_for_noise is None:
@@ -53,21 +71,47 @@ def postprocess_data(
         else:
             noise_ref = raw_values_to_use_for_noise
 
+        if noise_scale_indices is not None:
+            noise_ref = noise_ref[..., list(noise_scale_indices)]
         noise_scale_factor = float(
             np.linalg.norm(noise_ref, axis=-1).mean() / np.sqrt(noise_ref.shape[-1])
         )
         # Scale noise by average norm per dimension
         obs_noise = obs_noise * noise_scale_factor
         cfg.data.postprocessing.scaled_obs_noise = obs_noise
-        cfg.training.lightning.obs_noise_scale *= noise_scale_factor
+        if scale_training_perturbation:
+            perturbation_fraction = cfg.training.lightning.get(
+                "training_perturbation_fraction"
+            )
+            if perturbation_fraction is None:
+                # Preserve the legacy convention for configs that only expose
+                # ``obs_noise_scale``.
+                cfg.training.lightning.obs_noise_scale *= noise_scale_factor
+            else:
+                # Recompute from the nominal fraction so repeated processing
+                # calls cannot scale the perturbation more than once.
+                cfg.training.lightning.obs_noise_scale = (
+                    float(perturbation_fraction) * noise_scale_factor
+                )
 
     values = raw_values.copy() if isinstance(raw_values, np.ndarray) else raw_values.clone()
 
     if obs_noise > 0:
-        if isinstance(values, torch.Tensor):
-            values = values + torch.randn_like(values) * obs_noise
+        if noise_apply_indices is None:
+            if isinstance(values, torch.Tensor):
+                values = values + torch.randn_like(values) * obs_noise
+            else:
+                values = values + np.random.normal(0, obs_noise, values.shape)
         else:
-            values = values + np.random.normal(0, obs_noise, values.shape)
+            indices = list(noise_apply_indices)
+            if isinstance(values, torch.Tensor):
+                values[..., indices] += (
+                    torch.randn_like(values[..., indices]) * obs_noise
+                )
+            else:
+                values[..., indices] += np.random.normal(
+                    0, obs_noise, values[..., indices].shape
+                )
 
     if cfg.data.postprocessing.filter_data:
         if dt is None:
@@ -75,15 +119,32 @@ def postprocess_data(
                 "dt not provided for filtering, using default behavior. "
                 "Pass dt parameter for correct filtering."
             )
-        values_filtered = np.zeros(values.shape)
+        filter_indices = (
+            list(range(values.shape[-1]))
+            if time_index is None
+            else list(range(int(augmentation.physical_state_dim)))
+        )
+        values_filtered = values.copy() if isinstance(values, np.ndarray) else values.clone()
         for traj_num in range(values.shape[0]):
-            values_filtered[traj_num] = filter_data(
-                values[traj_num],
+            values_filtered[traj_num, :, filter_indices] = filter_data(
+                values[traj_num, :, filter_indices],
                 low_pass=cfg.data.postprocessing.low_pass,
                 high_pass=cfg.data.postprocessing.high_pass,
                 dt=dt,
             )
         values = values_filtered
+
+    if time_index is not None:
+        clean_time = raw_values[..., time_index]
+        noisy_time = values[..., time_index]
+        if isinstance(values, torch.Tensor):
+            clocks_match = torch.equal(noisy_time, clean_time)
+        else:
+            clocks_match = np.array_equal(noisy_time, clean_time)
+        if not clocks_match:
+            raise RuntimeError(
+                "Augmented time changed during observation-noise postprocessing"
+            )
 
     return values
 

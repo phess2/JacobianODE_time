@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import inspect
 import logging
 from typing import Any, Dict, Optional, Tuple, Union
@@ -11,7 +12,7 @@ import torch
 from omegaconf import DictConfig
 from torch.utils.data import DataLoader
 
-from .splitting import generate_train_and_test_sets
+from .splitting import TimeSeriesDataset, generate_train_and_test_sets
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,7 @@ def create_dataloaders(
 def create_heldout_test_dataloader(
     cfg: DictConfig,
     values: Union[np.ndarray, torch.Tensor, "TimeSeriesData"],
+    heldout_config: Optional[DictConfig] = None,
     num_workers: int = 2,
     persistent_workers: bool = True,
     pin_memory: bool = True,
@@ -129,10 +131,11 @@ def create_heldout_test_dataloader(
     if isinstance(values, TimeSeriesData):
         values = values.values
 
+    test_config = heldout_config or cfg.data.heldout_test
     _, _, test_dataset, trajs = generate_train_and_test_sets(
         values,
         seq_length=cfg.data.train_test_params.seq_length,
-        seq_spacing=cfg.data.heldout_test.seq_spacing,
+        seq_spacing=test_config.seq_spacing,
         train_percent=0.0,
         test_percent=1.0,
         split_by="time",
@@ -149,3 +152,81 @@ def create_heldout_test_dataloader(
         pin_memory=pin_memory,
     )
     return test_dataloader, trajs
+
+
+def create_training_sampling_dataloaders(
+    cfg: DictConfig,
+    training_values: Union[np.ndarray, torch.Tensor, "TimeSeriesData"],
+    reference_values: Union[np.ndarray, torch.Tensor, "TimeSeriesData"],
+    **kwargs: Any,
+) -> Tuple[DataLoader, DataLoader, DataLoader, Dict[str, Any]]:
+    """Use all reset trajectories for training and the reference validation split.
+
+    The reference data are split first using the ordinary seeded trajectory
+    split. The returned validation and test loaders therefore remain identical
+    to the baseline, while every independently reset trajectory is used only by
+    the training loader.
+    """
+    _, reference_val, reference_test, reference_trajs = create_dataloaders(
+        cfg,
+        reference_values,
+        **kwargs,
+    )
+
+    training_cfg = copy.deepcopy(cfg)
+    training_cfg.data.train_test_params.train_percent = 1.0
+    training_cfg.data.train_test_params.test_percent = 0.0
+    training_cfg.data.train_test_params.split_by = "time"
+    training_loader, _, _, training_trajs = create_dataloaders(
+        training_cfg,
+        training_values,
+        **kwargs,
+    )
+    max_train_samples = cfg.data.training_sampling.get("max_train_samples")
+    if max_train_samples is not None:
+        available_train_samples = len(training_loader.dataset)
+        sample_count = int(max_train_samples)
+        if sample_count <= 0 or sample_count > available_train_samples:
+            raise ValueError(
+                "data.training_sampling.max_train_samples must be positive and no "
+                "larger than the available training-window count"
+            )
+        if sample_count < available_train_samples:
+            trajectory_count = int(training_values.shape[0])
+            if available_train_samples % trajectory_count != 0:
+                raise ValueError(
+                    "Balanced window subsampling requires equal windows per trajectory"
+                )
+            windows_per_trajectory = available_train_samples // trajectory_count
+            base_count, extra_count = divmod(sample_count, trajectory_count)
+            if base_count > windows_per_trajectory:
+                raise ValueError("Requested too many windows per trajectory")
+            selected_indices = []
+            for trajectory_index in range(trajectory_count):
+                count = base_count + int(trajectory_index < extra_count)
+                starts = np.linspace(
+                    0,
+                    windows_per_trajectory - 1,
+                    num=count,
+                    dtype=int,
+                )
+                selected_indices.extend(
+                    int(start) * trajectory_count + trajectory_index
+                    for start in starts
+                )
+            if len(selected_indices) != sample_count or len(set(selected_indices)) != sample_count:
+                raise RuntimeError("Balanced training-window subsampling produced duplicates")
+            training_loader = DataLoader(
+                TimeSeriesDataset(training_loader.dataset.sequence[selected_indices]),
+                batch_size=training_loader.batch_size,
+                shuffle=True,
+                num_workers=training_loader.num_workers,
+                persistent_workers=training_loader.persistent_workers,
+                pin_memory=training_loader.pin_memory,
+            )
+        training_trajs["available_train_samples"] = available_train_samples
+        training_trajs["matched_train_samples"] = sample_count
+    combined_trajs = dict(training_trajs)
+    for key in ("val_trajs", "test_trajs", "val_inds", "test_inds"):
+        combined_trajs[key] = reference_trajs[key]
+    return training_loader, reference_val, reference_test, combined_trajs

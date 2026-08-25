@@ -49,6 +49,25 @@ def make_model(
     """
     # Instantiate the Jacobian model from config
     jac_model = instantiate(cfg.model.params)
+    if eq is not None and hasattr(eq, "fixed_jacobian_row_indices"):
+        fixed_rows = getattr(jac_model, "fixed_final_jacobian_rows", None)
+        if fixed_rows is None:
+            raise ValueError(
+                "The equation declares fixed Jacobian rows but the model does not"
+            )
+        state = np.zeros(int(eq.embedding_dimension), dtype=float)
+        expected_rows = eq.jac(state, 0.0)[
+            list(eq.fixed_jacobian_row_indices), :
+        ]
+        if not np.allclose(
+            fixed_rows.detach().cpu().numpy(),
+            expected_rows,
+            rtol=1e-6,
+            atol=1e-7,
+        ):
+            raise ValueError(
+                "Configured fixed Jacobian rows do not match the equation"
+            )
 
     # Instantiate the Lightning model wrapper
     lit_model = instantiate(

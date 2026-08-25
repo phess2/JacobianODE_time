@@ -14,6 +14,7 @@ Huge shoutout to William Gilpin for a fantastic repo, check out his work!
 """
 from copy import deepcopy
 import json
+from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 from omegaconf import ListConfig
@@ -204,6 +205,396 @@ class VanDerPol(DynSys):
             [0.0, 1.0],
             [-2.0 * mu * x * y - 1.0, mu * (1.0 - x ** 2)]
         ])
+
+
+class ForcedDuffing(DynSys):
+    """Periodically forced Duffing oscillator with time as an augmented state."""
+
+    physical_state_dim = 2
+    time_index = 2
+    forcing_jacobian_index = (1, 2)
+
+    def _load_data(self):
+        metadata_path = Path(__file__).with_name("data") / "forced_duffing.json"
+        with metadata_path.open("r", encoding="utf-8") as file:
+            return json.load(file)[self.name]
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        if self.omega <= 0:
+            raise ValueError("ForcedDuffing omega must be positive")
+        self.period = 2.0 * np.pi / self.omega
+
+    @staticjit
+    def _rhs(x, v, augmented_time, integration_time, alpha, beta, delta, gamma, omega):
+        return np.array(
+            [
+                v,
+                -delta * v - alpha * x - beta * x**3 + gamma * np.cos(omega * augmented_time),
+                1.0,
+            ],
+            dtype=np.float64,
+        )
+
+    @staticjit
+    def _jac(x, v, augmented_time, integration_time, alpha, beta, delta, gamma, omega):
+        return np.array(
+            [
+                [0.0, 1.0, 0.0],
+                [
+                    -alpha - 3.0 * beta * x**2,
+                    -delta,
+                    -gamma * omega * np.sin(omega * augmented_time),
+                ],
+                [0.0, 0.0, 0.0],
+            ],
+            dtype=np.float64,
+        )
+
+    def make_trajectory(
+        self,
+        *args,
+        num_ics=1,
+        initial_state_ranges=((-1.5, 1.5), (-0.5, 0.5)),
+        initial_phase_range=(0.0, 2.0 * np.pi),
+        initial_state_distribution="uniform",
+        initial_state_mean=(0.0, 0.0),
+        initial_state_sd=(0.2, 0.2),
+        initial_time=None,
+        initial_cycle_range=None,
+        hierarchical_random_streams=False,
+        branching_directions=None,
+        branching_perturbations=None,
+        anchor_count=None,
+        include_anchor=True,
+        **kwargs,
+    ):
+        """Generate ordinary or locally branched augmented-state trajectories."""
+        if branching_directions is None:
+            sampling_count = int(num_ics)
+        else:
+            directions = tuple(branching_directions)
+            valid_directions = {"x": 0, "v": 1, "t": 2}
+            if not directions or len(set(directions)) != len(directions):
+                raise ValueError("branching_directions must be unique and non-empty")
+            if any(direction not in valid_directions for direction in directions):
+                raise ValueError("branching_directions may contain only x, v, and t")
+            if branching_perturbations is None:
+                raise ValueError("branching_perturbations are required for branching")
+            perturbations = {
+                direction: float(branching_perturbations[direction])
+                for direction in directions
+            }
+            if any(value <= 0.0 for value in perturbations.values()):
+                raise ValueError("All branching perturbations must be positive")
+            sampling_count = int(anchor_count) if anchor_count is not None else 0
+            variants_per_anchor = 2 * len(directions) + int(bool(include_anchor))
+            if sampling_count <= 0:
+                raise ValueError("anchor_count must be positive for branching")
+            if int(num_ics) != sampling_count * variants_per_anchor:
+                raise ValueError(
+                    "num_ics must equal anchor_count times the branch variants per anchor"
+                )
+
+        if hierarchical_random_streams:
+            # Independent deterministic streams make the first N initial
+            # conditions invariant to the requested ensemble size.  This is
+            # useful for clean nested data-volume experiments while preserving
+            # the exact marginal sampling distributions below.
+            state_seed, phase_seed, cycle_seed = np.random.SeedSequence(
+                self.random_state
+            ).spawn(3)
+            state_rng = np.random.default_rng(state_seed)
+            phase_rng = np.random.default_rng(phase_seed)
+            cycle_rng = np.random.default_rng(cycle_seed)
+        else:
+            rng = np.random.default_rng(self.random_state)
+            state_rng = phase_rng = cycle_rng = rng
+        if initial_state_distribution == "uniform":
+            state_ranges = np.asarray(initial_state_ranges, dtype=float)
+            if state_ranges.shape != (2, 2):
+                raise ValueError("initial_state_ranges must have shape (2, 2)")
+            if np.any(state_ranges[:, 0] >= state_ranges[:, 1]):
+                raise ValueError("Each physical initial-state range must be increasing")
+            physical_ics = state_rng.uniform(
+                state_ranges[:, 0], state_ranges[:, 1], size=(sampling_count, 2)
+            )
+        elif initial_state_distribution == "normal":
+            state_mean = np.asarray(initial_state_mean, dtype=float)
+            state_sd = np.asarray(initial_state_sd, dtype=float)
+            if state_mean.shape != (2,) or state_sd.shape != (2,):
+                raise ValueError("initial_state_mean and initial_state_sd must have shape (2,)")
+            if np.any(state_sd <= 0.0):
+                raise ValueError("Each physical initial-state SD must be positive")
+            physical_ics = state_rng.normal(
+                state_mean, state_sd, size=(sampling_count, 2)
+            )
+        else:
+            raise ValueError(
+                "initial_state_distribution must be either 'uniform' or 'normal'"
+            )
+
+        if initial_time is None:
+            phase_range = np.asarray(initial_phase_range, dtype=float)
+            if phase_range.shape != (2,):
+                raise ValueError("initial_phase_range must contain [minimum, maximum]")
+            if phase_range[0] >= phase_range[1]:
+                raise ValueError("initial_phase_range must be increasing")
+            initial_phases = phase_rng.uniform(
+                phase_range[0], phase_range[1], size=sampling_count
+            )
+            if initial_cycle_range is None:
+                initial_cycles = np.zeros(sampling_count, dtype=int)
+            else:
+                cycle_range = np.asarray(initial_cycle_range)
+                if (
+                    cycle_range.shape != (2,)
+                    or np.any(cycle_range != cycle_range.astype(int))
+                    or cycle_range[0] < 0
+                    or cycle_range[0] >= cycle_range[1]
+                ):
+                    raise ValueError(
+                        "initial_cycle_range must contain increasing non-negative integers"
+                    )
+                initial_cycles = cycle_rng.integers(
+                    int(cycle_range[0]),
+                    int(cycle_range[1]),
+                    size=sampling_count,
+                )
+            initial_times = (
+                initial_phases + 2.0 * np.pi * initial_cycles
+            ) / self.omega
+        else:
+            initial_times = np.full(sampling_count, float(initial_time))
+
+        initial_conditions = np.column_stack((physical_ics, initial_times))
+        if branching_directions is not None:
+            anchors = initial_conditions.copy()
+            branched_conditions = []
+            for anchor in anchors:
+                if include_anchor:
+                    branched_conditions.append(anchor.copy())
+                for direction in directions:
+                    coordinate = valid_directions[direction]
+                    epsilon = perturbations[direction]
+                    for sign in (1.0, -1.0):
+                        branch = anchor.copy()
+                        branch[coordinate] += sign * epsilon
+                        branched_conditions.append(branch)
+            initial_conditions = np.asarray(branched_conditions)
+
+        return super().make_trajectory(
+            *args,
+            num_ics=initial_conditions.shape[0],
+            initial_conditions=initial_conditions,
+            **kwargs,
+        )
+
+
+class LinearForcedOscillator(ForcedDuffing):
+    """Linear periodically forced oscillator with an exact augmented clock."""
+
+    def _load_data(self):
+        metadata_path = Path(__file__).with_name("data") / "linear_forced_oscillator.json"
+        with metadata_path.open("r", encoding="utf-8") as file:
+            return json.load(file)[self.name]
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        if self.k <= 0:
+            raise ValueError("LinearForcedOscillator k must be positive")
+        if self.c < 0:
+            raise ValueError("LinearForcedOscillator c must be non-negative")
+
+    @staticjit
+    def _rhs(x, v, augmented_time, integration_time, k, c, amplitude, omega):
+        return np.array(
+            [
+                v,
+                -k * x - c * v + amplitude * np.cos(omega * augmented_time),
+                1.0,
+            ],
+            dtype=np.float64,
+        )
+
+    @staticjit
+    def _jac(x, v, augmented_time, integration_time, k, c, amplitude, omega):
+        return np.array(
+            [
+                [0.0, 1.0, 0.0],
+                [-k, -c, -amplitude * omega * np.sin(omega * augmented_time)],
+                [0.0, 0.0, 0.0],
+            ],
+            dtype=np.float64,
+        )
+
+    def make_trajectory(self, *args, noise=0.0, **kwargs):
+        """Generate trajectories while keeping process noise out of the clock."""
+        if np.isscalar(noise):
+            noise = np.array([float(noise), float(noise), 0.0])
+        else:
+            noise = np.asarray(noise, dtype=float)
+            if noise.shape != (3,):
+                raise ValueError("Process noise must be scalar or have shape (3,)")
+            if noise[2] != 0.0:
+                raise ValueError("Process noise on augmented time must be exactly zero")
+        return super().make_trajectory(*args, noise=noise, **kwargs)
+
+
+class LinearForcedQuadratureOscillator(DynSys):
+    """Linear forced oscillator with the known drive as autonomous coordinates.
+
+    The state is ``(x, v, u, q)``, where ``u = amplitude*cos(omega*t)`` is the
+    physical forcing and ``q = amplitude*sin(omega*t)`` is its quadrature.  The
+    two forcing coordinates obey a known harmonic-oscillator generator, making
+    the full representation autonomous without asking a model to infer a
+    periodic function from unwrapped time.
+    """
+
+    physical_state_dim = 2
+    forcing_input_index = 2
+    quadrature_index = 3
+    forcing_jacobian_index = (1, 2)
+    fixed_jacobian_row_indices = (2, 3)
+
+    def _load_data(self):
+        metadata_path = (
+            Path(__file__).with_name("data")
+            / "linear_forced_quadrature_oscillator.json"
+        )
+        with metadata_path.open("r", encoding="utf-8") as file:
+            return json.load(file)[self.name]
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        if self.k <= 0:
+            raise ValueError("LinearForcedQuadratureOscillator k must be positive")
+        if self.c < 0:
+            raise ValueError("LinearForcedQuadratureOscillator c must be non-negative")
+        if self.amplitude <= 0:
+            raise ValueError(
+                "LinearForcedQuadratureOscillator amplitude must be positive"
+            )
+        if self.omega <= 0:
+            raise ValueError("LinearForcedQuadratureOscillator omega must be positive")
+        self.period = 2.0 * np.pi / self.omega
+
+    @staticjit
+    def _rhs(x, v, forcing, quadrature, integration_time, k, c, amplitude, omega):
+        return np.array(
+            [
+                v,
+                -k * x - c * v + forcing,
+                -omega * quadrature,
+                omega * forcing,
+            ],
+            dtype=np.float64,
+        )
+
+    @staticjit
+    def _jac(x, v, forcing, quadrature, integration_time, k, c, amplitude, omega):
+        return np.array(
+            [
+                [0.0, 1.0, 0.0, 0.0],
+                [-k, -c, 1.0, 0.0],
+                [0.0, 0.0, 0.0, -omega],
+                [0.0, 0.0, omega, 0.0],
+            ],
+            dtype=np.float64,
+        )
+
+    def make_trajectory(
+        self,
+        *args,
+        num_ics=1,
+        initial_state_ranges=((-1.0, 1.0), (-1.0, 1.0)),
+        initial_phase_range=(0.0, 2.0 * np.pi),
+        initial_state_distribution="uniform",
+        initial_state_mean=(0.0, 0.0),
+        initial_state_sd=(0.2, 0.2),
+        initial_time=None,
+        initial_cycle_range=None,
+        noise=0.0,
+        **kwargs,
+    ):
+        """Generate physical states and exact forcing-quadrature coordinates."""
+        rng = np.random.default_rng(self.random_state)
+        if initial_state_distribution == "uniform":
+            state_ranges = np.asarray(initial_state_ranges, dtype=float)
+            if state_ranges.shape != (2, 2):
+                raise ValueError("initial_state_ranges must have shape (2, 2)")
+            if np.any(state_ranges[:, 0] >= state_ranges[:, 1]):
+                raise ValueError("Each physical initial-state range must be increasing")
+            physical_ics = rng.uniform(
+                state_ranges[:, 0], state_ranges[:, 1], size=(int(num_ics), 2)
+            )
+        elif initial_state_distribution == "normal":
+            state_mean = np.asarray(initial_state_mean, dtype=float)
+            state_sd = np.asarray(initial_state_sd, dtype=float)
+            if state_mean.shape != (2,) or state_sd.shape != (2,):
+                raise ValueError(
+                    "initial_state_mean and initial_state_sd must have shape (2,)"
+                )
+            if np.any(state_sd <= 0.0):
+                raise ValueError("Each physical initial-state SD must be positive")
+            physical_ics = rng.normal(
+                state_mean, state_sd, size=(int(num_ics), 2)
+            )
+        else:
+            raise ValueError(
+                "initial_state_distribution must be either 'uniform' or 'normal'"
+            )
+
+        if initial_time is None:
+            phase_range = np.asarray(initial_phase_range, dtype=float)
+            if phase_range.shape != (2,) or phase_range[0] >= phase_range[1]:
+                raise ValueError(
+                    "initial_phase_range must contain an increasing [minimum, maximum]"
+                )
+            phases = rng.uniform(phase_range[0], phase_range[1], size=int(num_ics))
+            if initial_cycle_range is not None:
+                cycle_range = np.asarray(initial_cycle_range)
+                if (
+                    cycle_range.shape != (2,)
+                    or np.any(cycle_range != cycle_range.astype(int))
+                    or cycle_range[0] < 0
+                    or cycle_range[0] >= cycle_range[1]
+                ):
+                    raise ValueError(
+                        "initial_cycle_range must contain increasing non-negative integers"
+                    )
+                # Draw the legacy cycle identities to keep the short-reset random
+                # sampling contract, although the bounded quadrature state is
+                # intentionally invariant to cycle number.
+                rng.integers(
+                    int(cycle_range[0]), int(cycle_range[1]), size=int(num_ics)
+                )
+        else:
+            phases = np.full(int(num_ics), self.omega * float(initial_time))
+
+        forcing_ics = self.amplitude * np.cos(phases)
+        quadrature_ics = self.amplitude * np.sin(phases)
+        initial_conditions = np.column_stack(
+            (physical_ics, forcing_ics, quadrature_ics)
+        )
+
+        if np.isscalar(noise):
+            noise = np.array([float(noise), float(noise), 0.0, 0.0])
+        else:
+            noise = np.asarray(noise, dtype=float)
+            if noise.shape != (4,):
+                raise ValueError("Process noise must be scalar or have shape (4,)")
+            if np.any(noise[2:] != 0.0):
+                raise ValueError(
+                    "Process noise on forcing coordinates must be exactly zero"
+                )
+        return super().make_trajectory(
+            *args,
+            num_ics=int(num_ics),
+            initial_conditions=initial_conditions,
+            noise=noise,
+            **kwargs,
+        )
 
 class KuramotoSivashinsky:
     @staticjit

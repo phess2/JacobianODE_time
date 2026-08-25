@@ -1,0 +1,24 @@
+# @package _global_
+defaults:
+  - linear_forced_short_resets
+  - _self_
+
+# The only scientific change from ``linear_forced_short_resets`` is a 5%
+# training-time perturbation. The absolute scale is computed once from the
+# physical (x, v) training signal; augmented time is never perturbed.
+training:
+  lightning:
+    training_perturbation_fraction: 0.05
+    obs_noise_scale: 0.05
+  logger:
+    save_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/short_resets_training_noise_0.05/seed_${training.run_number}/artifacts
+    group: linear-forced-short-resets-training-noise-0.05
+    job_type: physical-state-training-perturbation
+
+evaluation:
+  diagnostic_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/short_resets_training_noise_0.05/seed_${training.run_number}/diagnostics
+  results_output: ${oc.env:PWD}/outputs/linear_forced_oscillator/short_resets_training_noise_0.05/seed_${training.run_number}/results.json
+
+hydra:
+  run:
+    dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/short_resets_training_noise_0.05/seed_${training.run_number}/hydra
