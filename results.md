@@ -813,6 +813,22 @@ This figure shows individual seeds and mean ± sample standard deviation for the
 
 ![Passive short-trajectory training-data scaling summary](outputs/linear_forced_oscillator/training_data_scaling/summary.png)
 
+These component panels show the analytic Jacobian and all three learned model seeds, binned over the common clean held-out states by forcing phase, for the `1×` dataset.
+
+![Component-wise Jacobian recovery at 1x data](outputs/linear_forced_oscillator/training_data_scaling/components_1x.png)
+
+These component panels show the same analytic comparison and held-out states for the `3×` dataset, using the same component-wise axis limits as the other scales.
+
+![Component-wise Jacobian recovery at 3x data](outputs/linear_forced_oscillator/training_data_scaling/components_3x.png)
+
+These component panels show the same analytic comparison and held-out states for the `10×` dataset, using the same component-wise axis limits as the other scales.
+
+![Component-wise Jacobian recovery at 10x data](outputs/linear_forced_oscillator/training_data_scaling/components_10x.png)
+
+This comparison overlays the three-seed mean ± sample standard deviation for `1×`, `3×`, and `10×` against the analytic value in each learned Jacobian component.
+
+![Component-wise comparison across 1x, 3x, and 10x data](outputs/linear_forced_oscillator/training_data_scaling/components_comparison_1x_3x_10x.png)
+
 ### Interpretation
 
 The result is mixed rather than a clear monotonic recovery. From `1×` through `3×`, physical-block and full-Jacobian errors are flat or slightly worse. They improve at `5×` and `10×`: the `10×` physical-block RMSE is 27.1% below `1×`, and full-Jacobian RMSE is 14.7% lower. Several constant physical derivatives benefit, especially `∂ẋ/∂v`, but `∂v̇/∂x` still has RMSE `0.1001` against magnitude `1`, and `∂v̇/∂v` has RMSE `0.1535` against magnitude `0.2`.
