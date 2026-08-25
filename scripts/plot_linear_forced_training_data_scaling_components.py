@@ -24,7 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_ROOT = (
     REPO_ROOT / "outputs" / "linear_forced_oscillator" / "training_data_scaling"
 )
-SCALES = (1, 3, 10)
+SCALES = (1, 3, 10, 20)
 MODEL_SEEDS = (0, 1, 2)
 BASE_TRAJECTORIES = 312
 PHASE_BINS = 48
@@ -36,7 +36,7 @@ COMPONENTS = (
     (1, 1, r"$\partial\dot{v}/\partial v$"),
     (1, 2, r"$\partial\dot{v}/\partial t$"),
 )
-SCALE_COLORS = {1: "#777777", 3: "#4477AA", 10: "#EE7733"}
+SCALE_COLORS = {1: "#777777", 3: "#4477AA", 10: "#EE7733", 20: "#228833"}
 
 
 def parse_args() -> argparse.Namespace:
@@ -289,7 +289,7 @@ def plot_comparison(
         labels,
         loc="upper center",
         bbox_to_anchor=(0.5, 0.945),
-        ncol=4,
+        ncol=5,
         frameon=False,
     )
     figure.suptitle(
@@ -298,7 +298,8 @@ def plot_comparison(
         y=0.99,
     )
     figure.tight_layout(rect=(0.0, 0.0, 1.0, 0.88))
-    output = OUTPUT_ROOT / "components_comparison_1x_3x_10x.png"
+    scales_label = "_".join(f"{scale}x" for scale in SCALES)
+    output = OUTPUT_ROOT / f"components_comparison_{scales_label}.png"
     figure.savefig(output, dpi=220, bbox_inches="tight")
     plt.close(figure)
     return output
