@@ -132,12 +132,21 @@ def train_model(
         mode=cfg.training.model_checkpoint.mode,
     )
 
-    traj_checkpoint = ModelCheckpoint(
-        monitor="trajectory val_loss",
-        save_top_k=1,
-        mode="min",
-        filename="traj-best-{epoch:02d}-{trajectory val_loss:.4f}",
-    )
+    trajectory_checkpoint_cfg = cfg.training.get("trajectory_model_checkpoint")
+    if trajectory_checkpoint_cfg is None:
+        traj_checkpoint = ModelCheckpoint(
+            monitor="trajectory val_loss",
+            save_top_k=1,
+            mode="min",
+            filename="traj-best-{epoch:02d}-{trajectory val_loss:.4f}",
+        )
+    else:
+        traj_checkpoint = ModelCheckpoint(
+            monitor=trajectory_checkpoint_cfg.monitor,
+            save_top_k=trajectory_checkpoint_cfg.save_top_k,
+            mode=trajectory_checkpoint_cfg.mode,
+            filename=trajectory_checkpoint_cfg.filename,
+        )
 
     early_stopping_callback = None
     if cfg.training.early_stopping.get("enabled", True):

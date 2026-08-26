@@ -17,6 +17,7 @@ Generated files under `outputs/` are intentionally not version controlled. Links
 | 2026-08-24 | Matched local augmented-state branching in the linear forced oscillator | Geometry diagnostic and nine matched models complete |
 | 2026-08-24–2026-08-25 | Linear periodic oscillator with explicit known forcing input | Five-model parameterization diagnostic complete |
 | 2026-08-25 | Linear forced oscillator passive training-data scaling at 0% observation noise | Fifteen models, exposure audit, and common-held-out comparison complete |
+| 2026-08-25 | Fixed-budget `x/v/t`-branched linear forced oscillator | One 50,000-batch seed-43 run complete |
 
 <details>
 <summary><strong>2026-08-17–2026-08-20 — Autonomous benchmark reproduction</strong></summary>
@@ -846,5 +847,88 @@ Increasing passive short-trajectory data volume therefore helps the physical sta
 | `3×` | [`eeatgc8n`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-baseline/runs/eeatgc8n), [`r2817qyj`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-baseline/runs/r2817qyj), [`djvat378`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-baseline/runs/djvat378) |
 | `5×` | [`2ljgdqkx`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-baseline/runs/2ljgdqkx), [`eazfrtuz`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-baseline/runs/eazfrtuz), [`aaiovwb5`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-baseline/runs/aaiovwb5) |
 | `10×` | [`6bgcavyj`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-baseline/runs/6bgcavyj), [`uhrspb7t`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-baseline/runs/uhrspb7t), [`8fyk47il`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-baseline/runs/8fyk47il) |
+
+</details>
+
+<details>
+<summary><strong>2026-08-25 — Fixed-budget x/v/t-branched linear forced oscillator</strong></summary>
+
+### Motivation
+
+The matched `x/v/t` seed-43 run selected epoch 21 by trajectory validation loss but continued improving its validation forcing derivative through epoch 31, when percent-threshold early stopping ended training. This follow-up repeats that raw-time augmented-state condition and model initialization with a fixed 50,000-batch budget, disables early stopping, and selects the final model directly by validation `J[v,t]` RMSE. The purpose is to test whether the prior stopping and selection criterion prevented later forcing recovery; the explicit-known-forcing parameterization is not used.
+
+### Exact run specification
+
+- Tracked config: [`JacobianODE/jacobians/conf/experiment/linear_forced_geometry_xvt_fixed_budget.yaml`](JacobianODE/jacobians/conf/experiment/linear_forced_geometry_xvt_fixed_budget.yaml)
+- Launcher: [`scripts/slurm/run_linear_forced_xvt_fixed_budget.sbatch`](scripts/slurm/run_linear_forced_xvt_fixed_budget.sbatch)
+- Resolved config and overrides: [`config.yaml`](outputs/linear_forced_oscillator/geometry/xvt_fixed_budget/seed_1/hydra/.hydra/config.yaml), [`overrides.yaml`](outputs/linear_forced_oscillator/geometry/xvt_fixed_budget/seed_1/hydra/.hydra/overrides.yaml)
+- Raw held-out results: [`results.json`](outputs/linear_forced_oscillator/geometry/xvt_fixed_budget/seed_1/results.json)
+- W&B run: [`85tmdxj3`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-baseline/runs/85tmdxj3)
+- SLURM job `21167112`: `COMPLETED` on `ou_bcs_normal` in `02:31:43`, exit code `0`
+
+The system, seed-42 development data, clean seed-43 held-out trajectories, matched `x/v/t` branching geometry, architecture, optimizer and scheduler, direct and loop-closure objectives, and model initialization seed `43` are unchanged from `linear_forced_geometry_xvt` run number `1`.
+
+| Training factor | Exact value |
+|---|---:|
+| Early stopping | disabled |
+| Epochs completed | 100 |
+| Training batches per epoch | 500 |
+| Total batches / examples | 50,000 / 800,000 |
+| Gradient accumulation | 4 |
+| Optimizer steps | 12,500 |
+| Primary checkpoint monitor | validation `J[v,t]` RMSE, minimum |
+| Selected primary checkpoint | `epoch=98-step=12375.ckpt` |
+| Independent trajectory-best checkpoint | epoch 98, same selected state |
+
+Rerun from the repository root with:
+
+```bash
+sbatch --partition=ou_bcs_normal scripts/slurm/run_linear_forced_xvt_fixed_budget.sbatch
+```
+
+### Training history
+
+| Logged validation metric | Epoch 21 | Epoch 31 | Selected epoch 98 | Final epoch 99 |
+|---|---:|---:|---:|---:|
+| `J[v,t]` RMSE | 0.203138 | 0.191546 | **0.169844** | 0.171039 |
+| `J[v,t]` correlation | 0.131273 | 0.215853 | **0.396568** | 0.387627 |
+| `J[v,t]` amplitude ratio | 0.462447 | 0.540558 | 0.606619 | **0.609608** |
+| Full Jacobian RMSE | 0.107773 | 0.097187 | 0.099471 | 0.098818 |
+| Physical-block RMSE | 0.122501 | 0.105509 | 0.117640 | 0.115805 |
+| Mean trajectory validation loss | 9.89668e-5 | 1.19301e-4 | **7.86195e-5** | 8.76246e-5 |
+
+Validation forcing recovery continued well beyond the previous stopping epoch and reached its best RMSE at epoch 98. Full-Jacobian validation RMSE reached its separate minimum `0.0947945` at epoch 41, while physical-block validation RMSE reached `0.100675` at epoch 24; selecting specifically for forcing therefore does not select either of those component-wise minima.
+
+### Common clean held-out evaluation
+
+| Metric | Earlier epoch-21 checkpoint | Fixed-budget epoch-98 checkpoint |
+|---|---:|---:|
+| Physical free-run MSE / R² | 3.77490e-4 / 0.995017 | 4.95684e-4 / 0.993109 |
+| Full Jacobian RMSE / R² | 0.127510 / 0.930347 | **0.115186 / 0.943161** |
+| Physical-block RMSE / R² | 0.144726 / 0.958728 | **0.121690 / 0.970821** |
+| Time-column RMSE / R² | 0.176844 / 0.042526 | **0.173459 / 0.078822** |
+| `J[v,t]` RMSE / R² | 0.249866 / 0.044269 | **0.245263 / 0.079158** |
+| `J[v,t]` correlation / amplitude ratio | 0.230459 / 0.322963 | **0.297475 / 0.387346** |
+| Final-row maximum absolute value | 0 exactly | 0 exactly |
+
+Relative to the earlier epoch-21 checkpoint, forcing-entry RMSE decreases by 1.84%, forcing correlation rises by `0.0670`, and amplitude ratio rises by 19.9%. Full- and physical-block Jacobian RMSE decrease by 9.67% and 15.9%, respectively. Physical trajectory free-run MSE increases by 31.3%, although physical trajectory R² remains `0.993109`.
+
+### Plots
+
+This plot shows the clean seed-43 held-out trajectories used for the fixed-budget evaluation.
+
+![Fixed-budget x/v/t held-out trajectories](outputs/linear_forced_oscillator/geometry/xvt_fixed_budget/seed_1/diagnostics/clean_heldout.png)
+
+This plot compares the analytical and epoch-98 learned time-column entries along a held-out trajectory and across all held-out samples by forcing phase.
+
+![Fixed-budget x/v/t time-column Jacobian](outputs/linear_forced_oscillator/geometry/xvt_fixed_budget/seed_1/diagnostics/clean_heldout_time_jacobian.png)
+
+This grid compares all nine analytical and epoch-98 learned augmented-Jacobian entries along clean held-out trajectory 0; each panel reports RMSE on that supplied trajectory.
+
+![Fixed-budget x/v/t Jacobian components](outputs/linear_forced_oscillator/geometry/xvt_fixed_budget/seed_1/diagnostics/jacobian_entries/clean_heldout.png)
+
+### Interpretation
+
+The result confirms that the earlier stopping rule was premature for the forcing-learning objective: the same seed and data geometry continued improving validation `J[v,t]` for dozens of epochs, and the forcing-selected checkpoint improved every aggregate held-out Jacobian measure relative to the earlier epoch-21 checkpoint. The benefit is nevertheless modest on the central held-out forcing derivative. Its R² increases only to `0.0792`, correlation to `0.2975`, and amplitude ratio to `0.3873`; most held-out forcing-derivative variation remains unexplained. Fixed-budget training is therefore better than the prior early-stopped run, but does not by itself resolve forcing identifiability. No run beyond 100 epochs or additional fixed-budget model seed was attempted.
 
 </details>
