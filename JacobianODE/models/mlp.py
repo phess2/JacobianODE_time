@@ -304,7 +304,15 @@ class LitMLP(LitBase):
             torch.Tensor: Jacobian matrices of shape (..., T, output_dim, input_dim)
         """
         if self.direct:
-            return self.model(batch).reshape(*batch.shape[:-1], batch.shape[-1], batch.shape[-1])
+            coordinate_dim = int(getattr(self.model, "coordinate_dim", batch.shape[-1]))
+            derivative_dim = int(getattr(self.model, "derivative_dim", coordinate_dim))
+            if batch.shape[-1] != coordinate_dim:
+                raise ValueError(
+                    f"Expected coordinate dimension {coordinate_dim}, got {batch.shape[-1]}"
+                )
+            return self.model(batch).reshape(
+                *batch.shape[:-1], derivative_dim, coordinate_dim
+            )
         else: # not direct jacobian estimation
             reshape = False
             if len(batch.shape) > 3:

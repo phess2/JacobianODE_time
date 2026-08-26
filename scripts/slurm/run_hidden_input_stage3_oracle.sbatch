@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=hidden-input-oracle
+#SBATCH --partition=ou_bcs_normal
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=32G
+#SBATCH --gres=gpu:1
+#SBATCH --time=08:00:00
+#SBATCH --array=0-4
+#SBATCH --output=outputs/hidden_input/linear/slurm/%A_oracle_%a.out
+#SBATCH --error=outputs/hidden_input/linear/slurm/%A_oracle_%a.err
+
+set -euo pipefail
+
+readonly REPO_DIR=/orcd/data/jhm/001/om2/rphess/projects/github.com/JacobianODE_time
+readonly MODEL_SEED=$((42 + SLURM_ARRAY_TASK_ID))
+
+cd "$REPO_DIR"
+source .venv/bin/activate
+mkdir -p outputs/hidden_input/linear/slurm
+export MPLCONFIGDIR=/tmp/rphess-hidden-input-${SLURM_ARRAY_JOB_ID}-${SLURM_ARRAY_TASK_ID}
+export WANDB_CACHE_DIR=/tmp/rphess-hidden-input-wandb-cache-${SLURM_ARRAY_JOB_ID}-${SLURM_ARRAY_TASK_ID}
+export WANDB_DATA_DIR=/tmp/rphess-hidden-input-wandb-data-${SLURM_ARRAY_JOB_ID}-${SLURM_ARRAY_TASK_ID}
+export PYTHONUNBUFFERED=1
+
+echo "stage=3 condition=oracle noise=0 model_seed=${MODEL_SEED} data_seed=1729"
+srun python -m JacobianODE.jacobians.run_hidden_input \
+  condition=oracle \
+  data.observation_noise=0.0 \
+  model_seed="${MODEL_SEED}"

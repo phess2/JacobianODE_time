@@ -181,14 +181,17 @@ def initialize_config(
     else:
         raise ValueError(f"Data type {cfg.data.data_type} not supported")
 
+    coordinate_dim = int(cfg.data.get("coord_dim", dim))
+    derivative_dim = int(cfg.data.get("derivative_dim", coordinate_dim))
+
     # Set the input dimension
     if "input_dim" in cfg.model.params:
-        cfg.model.params.input_dim = dim
+        cfg.model.params.input_dim = coordinate_dim
 
     # Set the output dimension
     if "NeuralODE" not in cfg.model.params._target_:
         if cfg.training.lightning.direct:
-            cfg.model.params.output_dim = dim**2
+            cfg.model.params.output_dim = derivative_dim * coordinate_dim
         else:  # not direct jacobian estimation
             cfg.model.params.output_dim = dim
 

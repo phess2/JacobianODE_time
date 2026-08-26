@@ -174,16 +174,40 @@ def loop_closure(
     loop_pts_tf = torch.zeros_like(loop_pts)
     loop_pts_tf[..., 0, :] = loop_pts[..., 0, :]
     loop_pts_tf[..., 1, :] = loop_pts[..., 1, :]
+    sample_jacobian = jac_func(loop_pts[..., 0, :], 0)
+    if sample_jacobian.shape[-1] != loop_pts.shape[-1]:
+        raise ValueError("Jacobian coordinate dimension does not match loop points")
 
     if loop_path == 'spline':
-        jacobian_ode = JacobianODE(loop_pts, jac_func, dt=dt)
+        jacobian_ode = JacobianODE(
+            loop_pts,
+            jac_func,
+            dt=dt,
+            derivative_dim=sample_jacobian.shape[-2],
+        )
         s = torch.tensor(0, dtype=batch.dtype, device=batch.device)
         t = torch.tensor((loop_pts.shape[-2] - 1)*dt, dtype=batch.dtype, device=batch.device)
         loop_int = jacobian_ode.H(s, t, N=(loop_pts.shape[-2] - 1)*loop_closure_interp_pts + 2)
     elif loop_path == 'line':
         N = loop_closure_interp_pts + 2
-        loop_int = torch.zeros(*loop_pts.shape[:-2], loop_pts.shape[-1]).type(batch.dtype).to(batch.device)
-        jacobian_ode = JacobianODE(loop_pts, jac_func, dt=dt, fit_spline=False, int_method=int_method)
+        loop_int = torch.zeros(
+            *loop_pts.shape[:-2],
+            sample_jacobian.shape[-2],
+            dtype=batch.dtype,
+            device=batch.device,
+        )
+        if sample_jacobian.shape[-2] != loop_pts.shape[-1] and alpha != 1:
+            raise ValueError(
+                "Rectangular loop closure does not define coordinate-space teacher forcing"
+            )
+        jacobian_ode = JacobianODE(
+            loop_pts,
+            jac_func,
+            dt=dt,
+            fit_spline=False,
+            int_method=int_method,
+            derivative_dim=sample_jacobian.shape[-2],
+        )
         for _t in range(loop_pts.shape[-2] - 1):
             s = torch.tensor(_t*dt, dtype=batch.dtype, device=batch.device)
             t = torch.tensor((_t + 1)*dt, dtype=batch.dtype, device=batch.device)
@@ -191,7 +215,8 @@ def loop_closure(
             x_t = alpha*loop_pts[..., _t + 1, :] + (1 - alpha)*loop_pts_tf[..., _t + 1, :]
             loop_ret = jacobian_ode.H(s, t, x_s, x_t, inner_path="line", N=N)
             loop_int += loop_ret
-            loop_pts_tf[..., _t + 1, :] = loop_ret
+            if sample_jacobian.shape[-2] == loop_pts.shape[-1]:
+                loop_pts_tf[..., _t + 1, :] = loop_ret
     else:
         raise ValueError(f"Loop path {loop_path} not recognized")
     if return_loop_pts:
@@ -626,7 +651,13 @@ class LitBase(L.LightningModule):
         """
         if self.teacher_forcing_annealing and (batch_idx + 1) % self.teacher_forcing_update_interval == 0:
             # alpha = get_alpha_explogapprox(torch.linalg.matrix_exp(jacs_pred*self.dt))
-            alpha = get_alpha_lyap(torch.linalg.matrix_exp(jacs_pred*self.dt))
+            state_dim = (
+                int(self.eq.physical_state_dim)
+                if self.eq is not None and hasattr(self.eq, "physical_state_dim")
+                else min(jacs_pred.shape[-2], jacs_pred.shape[-1])
+            )
+            state_block = jacs_pred[..., :state_dim, :state_dim]
+            alpha = get_alpha_lyap(torch.linalg.matrix_exp(state_block*self.dt))
             if isinstance(alpha, torch.Tensor):
                 alpha = float(alpha.cpu())
             alpha_teacher_forcing = self.alpha_teacher_forcing*self.gamma_teacher_forcing + (1 - self.gamma_teacher_forcing)*alpha
@@ -974,6 +1005,7 @@ class LitBase(L.LightningModule):
                 jacs_pred,
                 physical_state_dim=self.eq.physical_state_dim,
                 forcing_input_index=self.eq.forcing_input_index,
+                quadrature_input_index=self.eq.quadrature_index,
                 forcing_index=self.eq.forcing_jacobian_index,
                 fixed_row_indices=self.eq.fixed_jacobian_row_indices,
             )
@@ -1099,6 +1131,7 @@ class LitBase(L.LightningModule):
                         all_pred,
                         physical_state_dim=self.eq.physical_state_dim,
                         forcing_input_index=self.eq.forcing_input_index,
+                        quadrature_input_index=self.eq.quadrature_index,
                         forcing_index=self.eq.forcing_jacobian_index,
                         fixed_row_indices=self.eq.fixed_jacobian_row_indices,
                     )

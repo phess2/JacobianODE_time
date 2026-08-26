@@ -1,0 +1,13 @@
+system: linear
+data_seed: 1729
+cache_root: outputs/hidden_input/linear/data_cache
+frequencies: [0.45, 0.73, 1.11, 1.67]
+coefficient_std: 0.5
+drives_per_anchor: 8
+duration: 25.132741228718345  # 8*pi, four natural periods
+points_per_period: 100
+solver: DOP853
+rtol: 1.0e-10
+atol: 1.0e-12
+input_gain: 0.3
+observation_noise: 0.0

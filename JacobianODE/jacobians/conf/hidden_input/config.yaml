@@ -1,0 +1,23 @@
+defaults:
+  - _self_
+  - data: linear_forced
+  - model: additive
+  - training: alternating
+
+condition: oracle
+model_seed: 42
+device: auto
+
+wandb:
+  enabled: true
+  mode: online
+  entity: null
+  project: JacobianODE-hidden-exogenous-input
+  group: linear-${condition}-noise-${data.observation_noise}
+  name: linear-${condition}-noise-${data.observation_noise}-seed-${model_seed}
+
+hydra:
+  job:
+    chdir: true
+  run:
+    dir: outputs/hidden_input/linear/noise_${data.observation_noise}/${condition}/seed_${model_seed}

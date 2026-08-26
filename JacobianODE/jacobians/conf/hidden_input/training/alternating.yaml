@@ -1,0 +1,39 @@
+batch_size: 32
+trajectory_limit: null  # smoke-test-only override; substantive runs use every trajectory
+sequence_length: 12  # two native warm-up points plus a 10-step prediction horizon
+quadrature_order: 4
+gradient_clip: 1.0
+
+coefficient_init_std: 0.05
+coefficient_l2: 1.0e-4
+latent_learning_rate: 1.0e-2
+latent_steps_per_round: 200
+validation_latent_steps_per_round: 100
+test_latent_steps: 1000
+half_test_latent_steps: 1000
+inference_teacher_forcing: 0.0
+
+jacobian_learning_rate: 1.0e-4
+use_scheduler: true
+minimum_learning_rate: 1.0e-6
+scheduler_k_scale: 1.0
+weight_decay: 1.0e-4
+jacobian_epochs_per_round: 5
+jacobian_steps_per_epoch: 320  # approximately one pass over all 10-step windows
+outer_rounds: 20
+minimum_outer_rounds: 4
+outer_improvement_threshold: 0.01
+outer_patience: 3
+
+initial_teacher_forcing: 1.0
+teacher_forcing_annealing: true
+teacher_forcing_gamma: 0.999
+teacher_forcing_update_interval: 5
+min_teacher_forcing: 0.0
+
+loop_closure_weight: 1.0e-4
+n_loops: 16
+n_loop_points: 5
+validation_batches: 32
+evaluation_batches: 64
+evaluation_loops: 256

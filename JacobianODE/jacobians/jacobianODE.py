@@ -69,7 +69,19 @@ class JacobianODE:
         sigma (float): Scaling factor for the Jacobian
     """
     
-    def __init__(self, traj, jac_func, time_vals=None, dt=None, int_method='Trapezoid', fit_spline=True, sigma=1, spline_skip_pts=1):
+    def __init__(
+        self,
+        traj,
+        jac_func,
+        time_vals=None,
+        dt=None,
+        int_method='Trapezoid',
+        fit_spline=True,
+        sigma=1,
+        spline_skip_pts=1,
+        derivative_dim=None,
+        derivative_coordinate_indices=None,
+    ):
         """Initialize the JacobianODE object.
         
         Args:
@@ -94,6 +106,26 @@ class JacobianODE:
             self.time_vals = time_vals
         self.dt = (self.time_vals[1] - self.time_vals[0]).item()
         self.jac_func = jac_func
+        self.coordinate_dim = int(traj.shape[-1])
+        self.derivative_dim = (
+            self.coordinate_dim if derivative_dim is None else int(derivative_dim)
+        )
+        if self.derivative_dim <= 0:
+            raise ValueError("derivative_dim must be positive")
+        if derivative_coordinate_indices is None:
+            derivative_coordinate_indices = tuple(range(self.derivative_dim))
+        self.derivative_coordinate_indices = tuple(
+            int(index) for index in derivative_coordinate_indices
+        )
+        if len(self.derivative_coordinate_indices) != self.derivative_dim:
+            raise ValueError(
+                "derivative_coordinate_indices must contain derivative_dim entries"
+            )
+        if any(
+            index < 0 or index >= self.coordinate_dim
+            for index in self.derivative_coordinate_indices
+        ):
+            raise ValueError("derivative coordinate index is outside the coordinate domain")
         self.int_method = int_method
         if int_method == "Simpson":
             self.int_func = Simpson()
@@ -161,7 +193,15 @@ class JacobianODE:
             torch.Tensor: The H integral value
         """
         if s == t:
-            return torch.zeros_like(self.x_t_0)
+            reference = x_s if x_s is not None else self.x_t_0
+            if reference is None:
+                reference = self.traj[..., 0, :]
+            return torch.zeros(
+                *reference.shape[:-1],
+                self.derivative_dim,
+                dtype=reference.dtype,
+                device=reference.device,
+            )
         int_func_kwargs = {"N": int(N)}
 
         if c_spline is None:
@@ -317,7 +357,11 @@ class JacobianODE:
 
         G_t0_t = self.G(t_0, t, inner_path=inner_path, N=N, inner_N=inner_N, c_spline=c_spline, c_prime_spline=c_prime_spline)
 
-        f_est = (G_t0_t + self.x_t - self.x_t_0)/(t - t_0)
+        displacement = (
+            self.x_t[..., self.derivative_coordinate_indices]
+            - self.x_t_0[..., self.derivative_coordinate_indices]
+        )
+        f_est = (G_t0_t + displacement)/(t - t_0)
         return f_est
     
     def get_deriv_func(self, t_0=None, inner_path="line", interp_pts=2, inner_N=2, fast_mode=True, fast_mode_base_ind=None, scale_interp_pts=True, deriv_func=None, reverse=False):

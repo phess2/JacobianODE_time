@@ -1,0 +1,6 @@
+# The 2-D physical problem uses the repository's MLP/SiLU convention with a
+# reduced width relative to the prior 4-D phase model; this is fixed for all conditions.
+hidden_dims: [128, 256, 256]
+activation: silu
+direction_epsilon: 1.0e-8
+oracle_initial_g: [0.05, 0.25]
