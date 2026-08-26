@@ -304,14 +304,22 @@ def train_model(
                         raise RuntimeError(
                             "Structured model changed the known forcing-generator rows"
                         )
+                    state_labels = getattr(
+                        lit_model.eq, "state_labels", ("x", "v", "u", "q")
+                    )
+                    title = (
+                        "Linear oscillator with known periodic phase"
+                        if tuple(state_labels) == ("x", "v", "c", "s")
+                        else "Linear oscillator with explicit known forcing"
+                    )
                     plot_path = save_jacobian_entry_comparison(
                         values,
                         true,
                         predicted,
                         Path(jacobian_diagnostic_dir)
                         / f"{condition_name}_explicit_forcing_jacobian.png",
-                        title="Linear oscillator with explicit known forcing",
-                        state_labels=("x", "v", "u", "q"),
+                        title=title,
+                        state_labels=state_labels,
                         horizontal_values=np.arange(values.shape[1])
                         * float(lit_model.dt),
                         horizontal_label="elapsed sampled time",

@@ -160,6 +160,7 @@ def compute_explicit_forcing_jacobian_metrics(
     *,
     physical_state_dim: int = 2,
     forcing_input_index: int = 2,
+    quadrature_input_index: int = 3,
     forcing_index: tuple[int, int] = (1, 2),
     fixed_row_indices: tuple[int, ...] = (2, 3),
 ) -> dict[str, float]:
@@ -175,6 +176,8 @@ def compute_explicit_forcing_jacobian_metrics(
     dimension = true.shape[-1]
     if not 0 <= forcing_input_index < dimension:
         raise ValueError("forcing_input_index is outside the Jacobian")
+    if not 0 <= quadrature_input_index < dimension:
+        raise ValueError("quadrature_input_index is outside the Jacobian")
     if any(not 0 <= index < dimension for index in fixed_row_indices):
         raise ValueError("fixed_row_indices are outside the Jacobian")
 
@@ -184,9 +187,18 @@ def compute_explicit_forcing_jacobian_metrics(
     learned_pred = pred[..., :physical_state_dim, :]
     forcing_column_true = true[..., :physical_state_dim, forcing_input_index]
     forcing_column_pred = pred[..., :physical_state_dim, forcing_input_index]
+    forcing_columns_true = true[
+        ..., :physical_state_dim, [forcing_input_index, quadrature_input_index]
+    ]
+    forcing_columns_pred = pred[
+        ..., :physical_state_dim, [forcing_input_index, quadrature_input_index]
+    ]
     forcing_true = true[..., forcing_index[0], forcing_index[1]]
     forcing_pred = pred[..., forcing_index[0], forcing_index[1]]
-    fixed_true = true[..., list(fixed_row_indices), :]
+    # The structural rows are emitted in the network dtype. Compare against the
+    # analytic rows represented in that same dtype so an unlearned float32 0.8
+    # is reported as exactly fixed rather than as float32-vs-float64 roundoff.
+    fixed_true = true[..., list(fixed_row_indices), :].astype(pred.dtype)
     fixed_pred = pred[..., list(fixed_row_indices), :]
 
     metrics = {
@@ -208,9 +220,16 @@ def compute_explicit_forcing_jacobian_metrics(
         "forcing_column_nrmse": _normalized_rmse(
             forcing_column_true, forcing_column_pred
         ),
+        "forcing_columns_rmse": _rmse(forcing_columns_true, forcing_columns_pred),
+        "forcing_columns_r2": _r2(forcing_columns_true, forcing_columns_pred),
+        "forcing_columns_nrmse": _normalized_rmse(
+            forcing_columns_true, forcing_columns_pred
+        ),
         "forcing_entry_mse": _mse(forcing_true, forcing_pred),
         "forcing_entry_rmse": _rmse(forcing_true, forcing_pred),
         "forcing_entry_nrmse": _normalized_rmse(forcing_true, forcing_pred),
+        "forcing_entry_r2": _r2(forcing_true, forcing_pred),
+        "forcing_entry_correlation": _correlation(forcing_true, forcing_pred),
         "forcing_entry_true_mean": float(np.mean(forcing_true)),
         "forcing_entry_pred_mean": float(np.mean(forcing_pred)),
         "forcing_entry_pred_std": float(np.std(forcing_pred)),
@@ -222,12 +241,18 @@ def compute_explicit_forcing_jacobian_metrics(
         "x_x": (0, 0),
         "x_v": (0, 1),
         "x_forcing": (0, forcing_input_index),
+        "x_quadrature": (0, quadrature_input_index),
+        "v_forcing": (1, forcing_input_index),
         "v_x": (1, 0),
         "v_v": (1, 1),
+        "v_quadrature": (1, quadrature_input_index),
     }.items():
         entry_true = true[..., index[0], index[1]]
         entry_pred = pred[..., index[0], index[1]]
         metrics[f"{name}_rmse"] = _rmse(entry_true, entry_pred)
+        metrics[f"{name}_nrmse"] = _normalized_rmse(entry_true, entry_pred)
+        metrics[f"{name}_r2"] = _r2(entry_true, entry_pred)
+        metrics[f"{name}_correlation"] = _correlation(entry_true, entry_pred)
         metrics[f"{name}_true_mean"] = float(np.mean(entry_true))
         metrics[f"{name}_pred_mean"] = float(np.mean(entry_pred))
         metrics[f"{name}_pred_std"] = float(np.std(entry_pred))
@@ -314,13 +339,15 @@ def save_jacobian_entry_comparison(
     trajectory_index: int = 0,
     horizontal_values: np.ndarray | None = None,
     horizontal_label: str = "augmented time t",
+    shared_y_axis: bool = False,
 ) -> Path:
     """Plot every analytical Jacobian entry against one or more estimates.
 
     The displayed trajectory is selected by ``trajectory_index``. Panel RMSEs
     use every supplied held-out trajectory and time point. Predictions may have
     the same shape as ``true_jacobians`` for one model or an additional leading
-    model axis for an ensemble.
+    model axis for an ensemble. Set ``shared_y_axis`` to compare every entry on
+    one common vertical scale.
     """
     states = np.asarray(states)
     true = np.asarray(true_jacobians)
@@ -353,6 +380,7 @@ def save_jacobian_entry_comparison(
         dimensions,
         figsize=(4.5 * dimensions, 3.2 * dimensions),
         sharex=True,
+        sharey=shared_y_axis,
         constrained_layout=True,
     )
     axes = np.atleast_2d(axes)
@@ -432,21 +460,28 @@ def save_forced_duffing_diagnostic(
     count = min(max_trajectories, values.shape[0])
 
     figure, axes = plt.subplots(3, 1, figsize=(10, 8), sharex=True)
-    amplitude = (
-        float(equation.amplitude)
-        if hasattr(equation, "amplitude")
-        else float(equation.gamma)
-    )
     explicit_forcing = hasattr(equation, "forcing_input_index") and not hasattr(
         equation, "time_index"
     )
     for trajectory in values[:count]:
         if explicit_forcing:
             horizontal = np.arange(trajectory.shape[0])
-            forcing = trajectory[:, equation.forcing_input_index]
         else:
-            horizontal = trajectory[:, 2]
-            forcing = amplitude * np.cos(equation.omega * horizontal)
+            horizontal = trajectory[:, equation.time_index]
+        derivatives = equation.rhs(trajectory, 0.0)
+        if hasattr(equation, "k"):
+            forcing = (
+                derivatives[:, 1]
+                + float(equation.k) * trajectory[:, 0]
+                + float(equation.c) * trajectory[:, 1]
+            )
+        else:
+            forcing = (
+                derivatives[:, 1]
+                + float(equation.delta) * trajectory[:, 1]
+                + float(equation.alpha) * trajectory[:, 0]
+                + float(equation.beta) * trajectory[:, 0] ** 3
+            )
         axes[0].plot(horizontal, trajectory[:, 0], alpha=0.85)
         axes[1].plot(horizontal, trajectory[:, 1], alpha=0.85)
         axes[2].plot(horizontal, forcing, alpha=0.85)

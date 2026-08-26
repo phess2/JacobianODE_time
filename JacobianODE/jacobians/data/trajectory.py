@@ -37,6 +37,7 @@ def _trajectory_cache_path(cfg: DictConfig, data_save_dir: str) -> str:
             "ForcedDuffing",
             "LinearForcedOscillator",
             "LinearForcedQuadratureOscillator",
+            "LinearForcedPhaseOscillator",
         )
     ):
         payload = {

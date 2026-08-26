@@ -19,6 +19,7 @@ Generated files under `outputs/` are intentionally not version controlled. Links
 | 2026-08-25 | Linear forced oscillator passive training-data scaling at 0% observation noise | Fifteen models, exposure audit, and common-held-out comparison complete |
 | 2026-08-25 | Fixed-budget `x/v/t`-branched linear forced oscillator | One 50,000-batch seed-43 run complete |
 | 2026-08-25 | Twelve-period `x/v/t`-branched linear forced oscillator | One 50,000-batch seed-43 run complete |
+| 2026-08-25 | Linear forced oscillator with exact sine/cosine phase augmentation | Sanity checks and ten matched five-seed models complete |
 
 <details>
 <summary><strong>2026-08-17–2026-08-20 — Autonomous benchmark reproduction</strong></summary>
@@ -1006,5 +1007,121 @@ This grid compares all nine analytical and epoch-97 learned augmented-Jacobian e
 Matching the long evaluation duration substantially improves trajectory prediction but does not recover the raw-time Jacobian. The learned forcing derivative remains small and largely unexplained on held-out data (`R²=0.0213`, amplitude ratio `0.0592`), while the physical Jacobian block is materially worse than in the one-period fixed-budget control. The result therefore separates trajectory accuracy from local derivative recovery even more sharply.
 
 Because the preserved random initial cycles cause much of the 12-period training data to lie beyond the held-out raw-`t` range, this run does not isolate duration from raw-time support. It establishes that the requested long-branch design does not improve forcing recovery, but it does not establish that 12-period branches restricted to the evaluation time domain would behave the same way. No additional time-sampling scheme, duration, model seed, noise condition, or objective was run.
+
+</details>
+
+<details>
+<summary><strong>2026-08-25 — Linear forced oscillator with exact sine/cosine phase augmentation</strong></summary>
+
+### Motivation
+
+This tightly controlled identifiability experiment replaces only the raw augmented-time coordinate with the known circular phase `(c,s)=(cos(ωt),sin(ωt))`. It tests whether supplying the periodic structure makes the external-input contribution identifiable while preserving the autonomous physical Jacobian. No harmonics, new waveform, regularizer, rank constraint, variability penalty, noise condition, or higher-dimensional system was added.
+
+### Exact run specification
+
+- Phase system implementation and metadata: [`flows.py`](JacobianODE/dysts_sim/flows.py) and [`linear_forced_phase_oscillator.json`](JacobianODE/dysts_sim/data/linear_forced_phase_oscillator.json)
+- Data and experiment configurations: [`linear_forced_phase_oscillator.yaml`](JacobianODE/jacobians/conf/data/linear_forced_phase_oscillator.yaml), [`linear_forced_phase.yaml`](JacobianODE/jacobians/conf/experiment/linear_forced_phase.yaml), and matched [`linear_forced_phase_raw_time_control.yaml`](JacobianODE/jacobians/conf/experiment/linear_forced_phase_raw_time_control.yaml)
+- Preflight: [`script`](scripts/preflight_linear_forced_phase.py) and [`JSON`](outputs/linear_forced_oscillator/phase/preflight/preflight.json)
+- End-to-end smoke runner and result: [`run_linear_forced_phase_sanity.py`](scripts/run_linear_forced_phase_sanity.py) and [`results.json`](outputs/linear_forced_oscillator/phase/sanity_complete/results.json)
+- Cluster launchers: [`sequential lane`](scripts/slurm/run_linear_forced_phase_lane.sbatch), [`phase single-seed`](scripts/slurm/run_linear_forced_phase.sbatch), and [`raw-time single-seed`](scripts/slurm/run_linear_forced_phase_raw_time_control.sbatch)
+- Collector: [`collect_linear_forced_phase.py`](scripts/collect_linear_forced_phase.py)
+- Machine-readable results: [`summary.json`](outputs/linear_forced_oscillator/phase/summary.json), [`comparison.csv`](outputs/linear_forced_oscillator/phase/comparison.csv), [`phase_per_run_metrics.csv`](outputs/linear_forced_oscillator/phase/phase_per_run_metrics.csv), [`raw_time_per_run_metrics.csv`](outputs/linear_forced_oscillator/phase/raw_time_per_run_metrics.csv), and [`phase_entry_metrics.csv`](outputs/linear_forced_oscillator/phase/phase_entry_metrics.csv)
+- Representative resolved configurations: phase [`config.yaml`](outputs/linear_forced_oscillator/phase/seed_0/hydra/.hydra/config.yaml) / [`overrides.yaml`](outputs/linear_forced_oscillator/phase/seed_0/hydra/.hydra/overrides.yaml), and raw-time [`config.yaml`](outputs/linear_forced_oscillator/phase/raw_time/seed_0/hydra/.hydra/config.yaml) / [`overrides.yaml`](outputs/linear_forced_oscillator/phase/raw_time/seed_0/hydra/.hydra/overrides.yaml)
+- W&B project: [`JacobianODE-linear-forced-phase`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-phase)
+
+The phase condition is
+
+```text
+x' = v
+v' = -x - 0.2v + 0.3c
+c' = -1.2s
+s' =  1.2c
+
+J = [[ 0,    1,   0,    0],
+     [-1, -0.2, 0.3,    0],
+     [ 0,    0,   0, -1.2],
+     [ 0,    0, 1.2,    0]]
+```
+
+Raw time is never returned as a model coordinate in this condition. The physical trajectory is generated by the existing `LinearForcedOscillator`, after which `c` and `s` are computed exactly from its sampled augmented time with the same `ω=1.2`. Observation noise is `0` and its configured application indices remain physical state only `[x,v]`; process noise is also `0`. The bottom two rows are immutable model buffers, so the final network layer emits only the eight entries in the first two rows.
+
+All nonrepresentation factors match the latest independent-short-reset raw-time baseline: `A=0.3`, damping `0.2`, `ω=1.2`, seed-42 data, 312 one-period training trajectories with 100 points and sampled `dt=0.052403547182481955`, uniform `x,v∈[-1,1]`, uniform initial phase `[0,2π)`, configured initial cycles `[0,11)`, 25-point windows, the original seed-42 26/6 development split and seed-43 eight-trajectory clean held-out evaluation, hidden widths `[256,1024,2048,2048]`, SiLU, AdamW (`lr=1e-4`, weight decay `1e-4`), batch size 16, gradient accumulation 4, direct trajectory loss, loop-closure weight `1e-4`, 500 train and 100 validation batches per epoch, validation trajectory-loss checkpointing, and percent-threshold early stopping. Run numbers `0`–`4` use model seeds `42`–`46`.
+
+The preflight regenerated both parameterizations and verified: physical training arrays were bit-identical; the phase transform had maximum difference `0`; `max|c²+s²-1|=2.220446049250313e-16`; the analytic Jacobian differed from the requested matrix by `0`; the phase rows differed from their immutable buffer by `0`; the buffer had zero learned parameters; and every matched configuration contract passed. The one-epoch smoke job ran direct and loop-closure training, validation, checkpoint recovery, held-out evaluation, and diagnostics end-to-end with two batches per stage.
+
+Rerun from the repository root with:
+
+```bash
+.venv/bin/python scripts/preflight_linear_forced_phase.py
+.venv/bin/python scripts/run_linear_forced_phase_sanity.py +experiment=linear_forced_phase \
+  training.trainer_params.max_epochs=1 training.trainer_params.limit_train_batches=2 \
+  training.trainer_params.limit_val_batches=2 training.trainer_params.limit_test_batches=2 \
+  training.trainer_params.num_sanity_val_steps=0 training.early_stopping=null \
+  training.model_checkpoint.save_top_k=1
+sbatch scripts/slurm/run_linear_forced_phase_lane.sbatch phase
+sbatch scripts/slurm/run_linear_forced_phase_lane.sbatch raw_time
+.venv/bin/python scripts/collect_linear_forced_phase.py
+```
+
+The two substantive lanes ran on `ou_bcs_normal`: phase job `21234817` completed in `01:14:30`, and raw-time job `21234818` completed in `00:54:30`; both had exit code `0`. Two earlier `ou_bcs_high` submissions, `21234742` and `21234753`, never started and were canceled before the normal-partition lanes were launched.
+
+| Run / model seed | Phase W&B run | Phase selected / final epoch | Raw-time W&B run | Raw selected / final epoch |
+|---|---|---:|---|---:|
+| 0 / 42 | [`p0fkip8y`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-phase/runs/p0fkip8y) | 12 / 14 | [`hni0znqp`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-phase/runs/hni0znqp) | 4 / 6 |
+| 1 / 43 | [`huoh09if`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-phase/runs/huoh09if) | 7 / 9 | [`om5f3cyf`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-phase/runs/om5f3cyf) | 1 / 3 |
+| 2 / 44 | [`gyp50bmv`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-phase/runs/gyp50bmv) | 15 / 17 | [`koz81q77`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-phase/runs/koz81q77) | 3 / 5 |
+| 3 / 45 | [`lulfg9x9`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-phase/runs/lulfg9x9) | 10 / 12 | [`5thdihg1`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-phase/runs/5thdihg1) | 2 / 11 |
+| 4 / 46 | [`aokk8x9z`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-phase/runs/aokk8x9z) | 11 / 13 | [`otb3anez`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-phase/runs/otb3anez) | 3 / 5 |
+
+### Common clean held-out evaluation
+
+Values are mean ± sample standard deviation over five model initializations, recomputed from each exact validation-selected checkpoint. Direct learned-row RMSE compares a 2×3 raw-time row block with a 2×4 phase row block; R² and normalized external-entry error provide scale-aware comparisons. The independently cached held-out physical arrays differ by at most `4.08673e-13`, while fresh paired generation is bit-identical. Held-out `max|c²+s²-1|` is `2.22045e-16`.
+
+| Metric | Raw time `(x,v,t)` | Exact phase `(x,v,c,s)` |
+|---|---:|---:|
+| Physical free-run trajectory MSE | `6.32337e-4 ± 1.77759e-4` | `9.66506e-9 ± 2.13378e-9` |
+| Physical trajectory R² | `0.988711 ± 0.002946` | `0.999999940 ± 0` |
+| Entire learned-row RMSE | `0.147676 ± 0.017818` | `0.006033 ± 0.000862` |
+| Entire learned-row R² | `0.936907 ± 0.015986` | `0.999861 ± 0.000041` |
+| Physical 2×2 block RMSE | `0.125107 ± 0.028920` | `0.007329 ± 0.000632` |
+| Physical 2×2 block R² | `0.967841 ± 0.015827` | `0.999894 ± 0.000018` |
+| External-entry NRMSE | `1.017396 ± 0.011657` for `J[v,t]` | `0.014536 ± 0.009342` for `J[v,c]` |
+
+For raw time, `J[v,t]` RMSE is `0.258879 ± 0.002966`, R² is `-0.035203 ± 0.023857`, correlation is `0.031302 ± 0.053458`, and amplitude ratio is `0.124790 ± 0.053477`. For exact phase, pooled over all clean test points and seeds, `J[v,c]=0.3000075 ± 0.0050299` against target `A=0.3`. Its pooled bias is `7.51e-6` (`0.00250%` of `A`) and pooled RMSE is `0.0050299` (`1.6766%` of `A`); the mean seed-wise RMSE is `0.0043608 ± 0.0028025`. The spurious quadrature entry is `J[v,s]=-0.0017279 ± 0.0047280`, with pooled mean absolute magnitude `0.0038905` and RMS `0.0050339`; its mean seed-wise RMS is `0.0046279 ± 0.0022142`.
+
+Phase learned-entry estimates pool all clean held-out points and all five seeds; entry RMSE values are mean ± sample SD across seeds.
+
+| Learned entry | Target | Pooled estimate mean ± SD | RMSE across seeds |
+|---|---:|---:|---:|
+| `∂ẋ/∂x` | `0` | `-0.001311 ± 0.003171` | `0.003387 ± 0.000614` |
+| `∂ẋ/∂v` | `1` | `0.991323 ± 0.003393` | `0.009228 ± 0.001437` |
+| `∂ẋ/∂c` | `0` | `0.000641 ± 0.003247` | `0.003237 ± 0.000767` |
+| `∂ẋ/∂s` | `0` | `0.002831 ± 0.003195` | `0.004258 ± 0.000334` |
+| `∂v̇/∂x` | `-1` | `-0.991830 ± 0.005081` | `0.009610 ± 0.000523` |
+| `∂v̇/∂v` | `-0.2` | `-0.198195 ± 0.004661` | `0.004686 ± 0.001943` |
+| `∂v̇/∂c` | `0.3` | `0.300008 ± 0.005030` | `0.004361 ± 0.002802` |
+| `∂v̇/∂s` | `0` | `-0.001728 ± 0.004728` | `0.004628 ± 0.002214` |
+
+The two phase-generator rows have zero structural deviation from their immutable model buffer in every seed. Comparing the float32 buffer directly with the float64 analytic matrix gives only the expected maximum representation offset `4.76837e-8`; it is constant and unlearned.
+
+### Plots
+
+This plot shows all eight learned first-two-row entries over one clean held-out trajectory; the black analytical entries are constant, while the learned mean and five-seed range reveal any invented phase dependence.
+
+![Exact-phase learned Jacobian rows over time](outputs/linear_forced_oscillator/phase/learned_phase_rows_ensemble.png)
+
+This plot shows all 16 analytical and estimated phase-augmented Jacobian entries, including the two fixed generator rows, on one shared y-axis.
+
+![Full exact-phase Jacobian over time](outputs/linear_forced_oscillator/phase/phase_jacobian_entries_ensemble.png)
+
+This plot directly contrasts the failed raw-time `J[v,t]` recovery with the phase-condition `J[v,c]` and spurious `J[v,s]` entries on the same held-out trajectory geometry.
+
+![Raw-time versus circular-phase external-input recovery](outputs/linear_forced_oscillator/phase/external_input_comparison.png)
+
+### Interpretation
+
+Yes: replacing raw time with the known unit-circle phase makes the external-input contribution substantially identifiable. External-entry NRMSE decreases by 98.6%, from approximately one full signal RMS to `0.0145`, and the recovered `J[v,c]` is centered within `7.51e-6` of `A=0.3`. The unused quadrature derivative remains small, although the time plots show residual phase-dependent ripple of a few `10^-3` in all learned constant entries rather than perfectly constant estimates.
+
+Recovery of the autonomous physical dynamics is preserved and materially improved: physical-block RMSE decreases by 94.1% and its R² rises from `0.9678` to `0.99989`. Trajectory accuracy also becomes essentially exact. Because data, physical trajectories, optimizer, architecture apart from the required input/output dimensions, losses, loop closure, validation selection, held-out procedure, and seeds were matched, this result isolates the representation change. It supports the conclusion that the raw-time failure was primarily a periodic-input parameterization/identifiability problem, not a failure to learn the oscillator's autonomous physical dynamics. No weaker periodic prior or higher-dimensional follow-up was launched.
 
 </details>

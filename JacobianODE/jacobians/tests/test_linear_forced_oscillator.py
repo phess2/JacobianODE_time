@@ -81,6 +81,36 @@ def test_explicit_forcing_rhs_and_constant_jacobian_match_finite_difference():
     np.testing.assert_allclose(analytic, numerical, rtol=1e-6, atol=1e-7)
 
 
+def test_exact_phase_rhs_and_constant_jacobian_match_requested_matrix():
+    cfg = load_config(overrides=["data=linear_forced_phase_oscillator"])
+    equation = instantiate(cfg.data.flow)
+    state = np.array([0.7, -0.25, np.cos(0.4), np.sin(0.4)])
+    analytic = equation.jac(state, 99.0)
+    expected = np.array(
+        [
+            [0.0, 1.0, 0.0, 0.0],
+            [-1.0, -0.2, 0.3, 0.0],
+            [0.0, 0.0, 0.0, -1.2],
+            [0.0, 0.0, 1.2, 0.0],
+        ]
+    )
+    epsilon = 1e-6
+    numerical = np.column_stack(
+        [
+            (
+                equation.rhs(state + epsilon * np.eye(4)[index], 0.0)
+                - equation.rhs(state - epsilon * np.eye(4)[index], 0.0)
+            )
+            / (2.0 * epsilon)
+            for index in range(4)
+        ]
+    )
+
+    np.testing.assert_array_equal(analytic, expected)
+    np.testing.assert_allclose(analytic, numerical, rtol=1e-6, atol=1e-7)
+
+
+
 def test_explicit_forcing_trajectory_matches_time_augmented_physical_solution():
     raw = instantiate(load_config(overrides=["data=linear_forced_oscillator"]).data.flow)
     explicit = instantiate(
@@ -114,6 +144,45 @@ def test_explicit_forcing_trajectory_matches_time_augmented_physical_solution():
         rtol=3e-4,
         atol=1e-8,
     )
+
+
+def test_exact_phase_trajectory_is_raw_time_solution_with_unit_circle_transform():
+    raw = instantiate(load_config(overrides=["data=linear_forced_oscillator"]).data.flow)
+    phase = instantiate(
+        load_config(overrides=["data=linear_forced_phase_oscillator"]).data.flow
+    )
+    common = {
+        "n_periods": 1,
+        "pts_per_period": 40,
+        "resample": True,
+        "method": "Radau",
+        "return_times": True,
+        "num_ics": 3,
+        "initial_state_distribution": "normal",
+        "initial_state_mean": [0.0, 0.0],
+        "initial_state_sd": [0.2, 0.2],
+        "initial_time": 0.0,
+        "noise": 0.0,
+    }
+    raw_solution = raw.make_trajectory(**common)
+    phase_solution = phase.make_trajectory(**common)
+    raw_values = raw_solution["values"]
+    phase_values = phase_solution["values"]
+
+    np.testing.assert_array_equal(phase_values[..., :2], raw_values[..., :2])
+    np.testing.assert_array_equal(
+        phase_values[..., 2], np.cos(phase.omega * raw_values[..., 2])
+    )
+    np.testing.assert_array_equal(
+        phase_values[..., 3], np.sin(phase.omega * raw_values[..., 2])
+    )
+    np.testing.assert_allclose(
+        np.square(phase_values[..., 2]) + np.square(phase_values[..., 3]),
+        1.0,
+        rtol=0.0,
+        atol=4.0 * np.finfo(np.float64).eps,
+    )
+
 
 
 def test_observation_noise_changes_physical_state_only_and_checks_clock():
@@ -253,6 +322,69 @@ def test_explicit_forcing_model_learns_physical_rows_and_fixes_generator_rows():
     assert model.layers[-1].weight.grad is not None
 
 
+def test_exact_phase_model_learns_only_top_rows_and_fixes_phase_generator():
+    cfg = initialize_config(load_config(overrides=["+experiment=linear_forced_phase"]))
+    model = instantiate(cfg.model.params)
+    batch = torch.randn(4, 7, 4)
+    output = model(batch).reshape(4, 7, 4, 4)
+    expected_rows = torch.tensor(
+        [[0.0, 0.0, 0.0, -1.2], [0.0, 0.0, 1.2, 0.0]]
+    )
+
+    assert cfg.data.flow._target_.endswith("LinearForcedPhaseOscillator")
+    assert list(cfg.data.augmentation.state_order) == ["x", "v", "c", "s"]
+    assert "time_index" not in cfg.data.augmentation
+    assert cfg.data.postprocessing.obs_noise == 0.0
+    assert list(cfg.data.postprocessing.noise_apply_indices) == [0, 1]
+    assert model.layers[-1].out_features == 8
+    assert "fixed_final_jacobian_rows" not in dict(model.named_parameters())
+    assert "fixed_final_jacobian_rows" in dict(model.named_buffers())
+    torch.testing.assert_close(
+        output[..., 2:, :],
+        expected_rows.expand_as(output[..., 2:, :]),
+        rtol=0.0,
+        atol=0.0,
+    )
+
+    output.square().sum().backward()
+    assert model.layers[-1].weight.grad is not None
+
+
+def test_exact_phase_short_resets_match_raw_time_physical_training_data():
+    phase_cfg = initialize_config(
+        load_config(overrides=["+experiment=linear_forced_phase"])
+    )
+    raw_cfg = initialize_config(
+        load_config(overrides=["+experiment=linear_forced_short_resets"])
+    )
+    _, phase_solution, phase_dt = make_training_sampling_trajectories(
+        phase_cfg, save_file=False
+    )
+    _, raw_solution, raw_dt = make_training_sampling_trajectories(
+        raw_cfg, save_file=False
+    )
+    phase_values = phase_solution["values"]
+    raw_values = raw_solution["values"]
+
+    assert phase_values.shape == (312, 100, 4)
+    assert raw_values.shape == (312, 100, 3)
+    assert phase_dt == pytest.approx(raw_dt)
+    np.testing.assert_array_equal(phase_values[..., :2], raw_values[..., :2])
+    np.testing.assert_array_equal(
+        phase_values[..., 2], np.cos(1.2 * raw_values[..., 2])
+    )
+    np.testing.assert_array_equal(
+        phase_values[..., 3], np.sin(1.2 * raw_values[..., 2])
+    )
+    np.testing.assert_allclose(
+        np.square(phase_values[..., 2]) + np.square(phase_values[..., 3]),
+        1.0,
+        rtol=0.0,
+        atol=4.0 * np.finfo(np.float64).eps,
+    )
+
+
+
 def test_explicit_forcing_metrics_use_constant_unit_sensitivity():
     cfg = load_config(overrides=["data=linear_forced_quadrature_oscillator"])
     equation = instantiate(cfg.data.flow)
@@ -338,6 +470,7 @@ def test_jacobian_entry_comparison_accepts_single_and_ensemble_predictions(tmp_p
         np.stack((truth, truth + 0.2)),
         tmp_path / "ensemble.png",
         title="ensemble",
+        shared_y_axis=True,
     )
 
     assert single_path.is_file()

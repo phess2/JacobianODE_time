@@ -1,0 +1,23 @@
+# @package _global_
+defaults:
+  - linear_forced_short_resets
+  - _self_
+
+# Matched raw-time control for the exact-unit-phase comparison. The scientific
+# and training configuration is inherited unchanged; only artifact identities
+# are separated from the historical short-reset run.
+wandb_project: JacobianODE-linear-forced-phase
+
+training:
+  logger:
+    save_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/phase/raw_time/seed_${training.run_number}/artifacts
+    group: linear-forced-exact-unit-phase
+    job_type: matched-raw-time-control
+
+evaluation:
+  diagnostic_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/phase/raw_time/seed_${training.run_number}/diagnostics
+  results_output: ${oc.env:PWD}/outputs/linear_forced_oscillator/phase/raw_time/seed_${training.run_number}/results.json
+
+hydra:
+  run:
+    dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/phase/raw_time/seed_${training.run_number}/hydra

@@ -1,0 +1,29 @@
+{
+  "LinearForcedPhaseOscillator": {
+    "bifurcation_parameter": null,
+    "citation": null,
+    "correlation_dimension": null,
+    "delay": false,
+    "description": "Linear periodically forced oscillator with exact unit-circle phase coordinates (x, v, cos(omega t), sin(omega t)).",
+    "dt": 0.005,
+    "embedding_dimension": 4,
+    "hamiltonian": false,
+    "initial_conditions": [0.0, 0.0, 1.0, 0.0],
+    "kaplan_yorke_dimension": null,
+    "lyapunov_spectrum_estimated": null,
+    "maximum_lyapunov_estimated": null,
+    "multiscale_entropy": null,
+    "nonautonomous": false,
+    "parameters": {
+      "k": 1.0,
+      "c": 0.2,
+      "amplitude": 0.3,
+      "omega": 1.2
+    },
+    "period": 5.235987755982989,
+    "pesin_entropy": null,
+    "positive_only": false,
+    "unbounded_indices": [],
+    "vectorize": false
+  }
+}
