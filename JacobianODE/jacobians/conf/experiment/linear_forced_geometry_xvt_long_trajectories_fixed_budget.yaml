@@ -1,0 +1,43 @@
+# @package _global_
+defaults:
+  - linear_forced_geometry_xvt_fixed_budget
+  - _self_
+
+# Follow up the raw (x, v, t) fixed-budget run by changing only the duration of
+# its matched training branches. Anchor starts still span cycles [0, 11), so a
+# 12-period branch can reach almost cycle 23 in raw unwrapped time. This is kept
+# deliberately rather than collapsing starts into the first cycle.
+data:
+  trajectory_params:
+    noise: 0.0
+  postprocessing:
+    obs_noise: 0.0
+  training_sampling:
+    description: matched_xvt_anchor_branching_12_periods
+    window_selection: balanced_full_trajectory
+    trajectory_params:
+      n_periods: 12
+      pts_per_period: 100
+      noise: 0.0
+
+training:
+  lightning:
+    obs_noise_scale: 0.0
+    training_perturbation_fraction: null
+  trajectory_model_checkpoint:
+    save_top_k: 1
+    monitor: trajectory val_loss
+    mode: min
+    filename: trajectory-best-{epoch:02d}-{step}
+  logger:
+    save_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_${training.run_number}/artifacts
+    group: linear-forced-xvt-long-12period-fixed-budget
+    job_type: xvt-long-12period-fixed-50000-batches
+
+evaluation:
+  diagnostic_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_${training.run_number}/diagnostics
+  results_output: ${oc.env:PWD}/outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_${training.run_number}/results.json
+
+hydra:
+  run:
+    dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_${training.run_number}/hydra

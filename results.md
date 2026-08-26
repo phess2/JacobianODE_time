@@ -18,6 +18,7 @@ Generated files under `outputs/` are intentionally not version controlled. Links
 | 2026-08-24–2026-08-25 | Linear periodic oscillator with explicit known forcing input | Five-model parameterization diagnostic complete |
 | 2026-08-25 | Linear forced oscillator passive training-data scaling at 0% observation noise | Fifteen models, exposure audit, and common-held-out comparison complete |
 | 2026-08-25 | Fixed-budget `x/v/t`-branched linear forced oscillator | One 50,000-batch seed-43 run complete |
+| 2026-08-25 | Twelve-period `x/v/t`-branched linear forced oscillator | One 50,000-batch seed-43 run complete |
 
 <details>
 <summary><strong>2026-08-17–2026-08-20 — Autonomous benchmark reproduction</strong></summary>
@@ -930,5 +931,80 @@ This grid compares all nine analytical and epoch-98 learned augmented-Jacobian e
 ### Interpretation
 
 The result confirms that the earlier stopping rule was premature for the forcing-learning objective: the same seed and data geometry continued improving validation `J[v,t]` for dozens of epochs, and the forcing-selected checkpoint improved every aggregate held-out Jacobian measure relative to the earlier epoch-21 checkpoint. The benefit is nevertheless modest on the central held-out forcing derivative. Its R² increases only to `0.0792`, correlation to `0.2975`, and amplitude ratio to `0.3873`; most held-out forcing-derivative variation remains unexplained. Fixed-budget training is therefore better than the prior early-stopped run, but does not by itself resolve forcing identifiability. No run beyond 100 epochs or additional fixed-budget model seed was attempted.
+
+</details>
+
+<details>
+<summary><strong>2026-08-25 — Twelve-period x/v/t-branched linear forced oscillator</strong></summary>
+
+### Motivation
+
+This follow-up tests whether the one-period duration of the matched raw-time `x/v/t` training branches limited Jacobian recovery. It changes every training branch from one forcing period to 12 periods with 100 points per period, matching the development-validation and independent held-out trajectory duration and sampled interval. The oscillator, raw augmented state `(x,v,t)`, 60-anchor seven-branch geometry, perturbation sizes, seed-42 data identities, seed-43 model initialization and held-out data, zero-noise contract, MLP, direct and loop-closure objectives, and fixed 50,000-batch budget are otherwise inherited from the completed fixed-budget experiment.
+
+The existing anchor sampler draws the initial cycle from `[0,11)` and forcing phase uniformly over `[0,2π)`. Retaining that design with 12-period branches extends raw unwrapped training time to nearly 23 periods, beyond the evaluation trajectories' `0–12`-period support. Restricting starts to the first cycle would remove the intended across-cycle sampling, so the existing time sampler was preserved and this raw-time support extension is an explicit limitation of the comparison.
+
+### Exact run specification
+
+- Tracked config: [`linear_forced_geometry_xvt_long_trajectories_fixed_budget.yaml`](JacobianODE/jacobians/conf/experiment/linear_forced_geometry_xvt_long_trajectories_fixed_budget.yaml)
+- Launcher: [`run_linear_forced_xvt_long_trajectories_fixed_budget.sbatch`](scripts/slurm/run_linear_forced_xvt_long_trajectories_fixed_budget.sbatch)
+- Resolved config and overrides: [`config.yaml`](outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_1/hydra/.hydra/config.yaml), [`overrides.yaml`](outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_1/hydra/.hydra/overrides.yaml)
+- Raw held-out results: [`results.json`](outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_1/results.json)
+- W&B run: [`sh6hid3o`](https://wandb.ai/phess2-massac/JacobianODE-linear-forced-baseline/runs/sh6hid3o), group `linear-forced-xvt-long-12period-fixed-budget`
+- SLURM job `21234081`: `COMPLETED` on `ou_bcs_high` in `01:31:10`, exit code `0`
+
+| Training factor | Exact value |
+|---|---:|
+| Training construction | 60 anchors × 7 matched branches |
+| Branch duration / sampling | 12 periods / 100 points per period |
+| Raw training trajectories / points | 420 / 504,000 |
+| Available / deterministically selected windows | 493,500 / 22,500 |
+| Available / used batches per epoch | 1,407 / 500 |
+| Epochs / total batches / examples | 100 / 50,000 / 800,000 |
+| Gradient accumulation / optimizer steps | 4 / 12,500 |
+| Observation / process / training-input noise | 0 / 0 / 0 |
+| Primary validation checkpoint | epoch 97, `J[v,t]` RMSE `0.24005878` |
+| Independent trajectory-best checkpoint | epoch 25, trajectory loss `0.0002399552` |
+
+The two saved checkpoints are [`epoch=97-step=12250.ckpt`](outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_1/artifacts/JacobianODE-linear-forced-baseline/sh6hid3o/checkpoints/epoch=97-step=12250.ckpt) and [`trajectory-best-epoch=25-step=3250.ckpt`](outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_1/artifacts/JacobianODE-linear-forced-baseline/sh6hid3o/checkpoints/trajectory-best-epoch=25-step=3250.ckpt). Held-out metrics below use the primary forcing-selected epoch-97 checkpoint; the trajectory-selected checkpoint was saved but was not separately evaluated on held-out data.
+
+Rerun from the repository root with:
+
+```bash
+sbatch scripts/slurm/run_linear_forced_xvt_long_trajectories_fixed_budget.sbatch
+```
+
+### Common clean held-out evaluation
+
+| Metric | One-period fixed-budget | Twelve-period fixed-budget |
+|---|---:|---:|
+| Physical free-run MSE / R² | `4.95684e-4` / `0.993109` | **`1.28502e-4` / `0.996962`** |
+| Full Jacobian RMSE / R² | **`0.115186` / `0.943161`** | `0.150731` / `0.902669` |
+| Physical-block RMSE / R² | **`0.121690` / `0.970821`** | `0.187438` / `0.930773` |
+| Time-column RMSE / R² | **`0.173459` / `0.078822`** | `0.178810` / `0.021117` |
+| `J[v,t]` RMSE / R² | **`0.245263` / `0.079158`** | `0.252851` / `0.021299` |
+| `J[v,t]` correlation / amplitude ratio | **`0.297475` / `0.387346`** | `0.219704` / `0.059193` |
+| Final-row maximum absolute value | 0 exactly | 0 exactly |
+
+Relative to the matched one-period fixed-budget run, 12-period training reduces physical free-run MSE by 74.1% and raises physical trajectory R² by `0.00385`. It simultaneously increases full-Jacobian RMSE by 30.9%, physical-block RMSE by 54.0%, and forcing-entry RMSE by 3.09%. Forcing correlation falls by `0.0778`, and the learned/true forcing-derivative amplitude ratio falls by 84.7% from `0.3873` to `0.0592`.
+
+### Plots
+
+This plot shows the unchanged clean seed-43 held-out trajectories used for evaluation.
+
+![Twelve-period x/v/t held-out trajectories](outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_1/diagnostics/clean_heldout.png)
+
+This plot compares analytical and epoch-97 learned time-column entries along a held-out trajectory and across all held-out samples by forcing phase.
+
+![Twelve-period x/v/t time-column Jacobian](outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_1/diagnostics/clean_heldout_time_jacobian.png)
+
+This grid compares all nine analytical and epoch-97 learned augmented-Jacobian entries along clean held-out trajectory 0.
+
+![Twelve-period x/v/t Jacobian components](outputs/linear_forced_oscillator/geometry/xvt_long_12period_fixed_budget/seed_1/diagnostics/jacobian_entries/clean_heldout.png)
+
+### Interpretation
+
+Matching the long evaluation duration substantially improves trajectory prediction but does not recover the raw-time Jacobian. The learned forcing derivative remains small and largely unexplained on held-out data (`R²=0.0213`, amplitude ratio `0.0592`), while the physical Jacobian block is materially worse than in the one-period fixed-budget control. The result therefore separates trajectory accuracy from local derivative recovery even more sharply.
+
+Because the preserved random initial cycles cause much of the 12-period training data to lie beyond the held-out raw-`t` range, this run does not isolate duration from raw-time support. It establishes that the requested long-branch design does not improve forcing recovery, but it does not establish that 12-period branches restricted to the evaluation time domain would behave the same way. No additional time-sampling scheme, duration, model seed, noise condition, or objective was run.
 
 </details>

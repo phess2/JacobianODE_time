@@ -17,6 +17,48 @@ from .splitting import TimeSeriesDataset, generate_train_and_test_sets
 logger = logging.getLogger(__name__)
 
 
+def balanced_full_trajectory_window_indices(
+    *,
+    trajectory_count: int,
+    windows_per_trajectory: int,
+    sample_count: int,
+) -> np.ndarray:
+    """Select deterministic, trajectory-balanced windows over the full duration.
+
+    Window arrays produced by :func:`generate_train_and_test_sets` are ordered
+    first by start time and then by trajectory.  Each trajectory therefore gets
+    evenly spaced starts from the first through the last available window; any
+    remainder is assigned deterministically to the lowest trajectory indices.
+    """
+    if trajectory_count <= 0 or windows_per_trajectory <= 0:
+        raise ValueError("Trajectory and per-trajectory window counts must be positive")
+    available_count = trajectory_count * windows_per_trajectory
+    if sample_count <= 0 or sample_count > available_count:
+        raise ValueError(
+            "sample_count must be positive and no larger than the available "
+            "training-window count"
+        )
+
+    base_count, extra_count = divmod(sample_count, trajectory_count)
+    selected_indices = []
+    for trajectory_index in range(trajectory_count):
+        count = base_count + int(trajectory_index < extra_count)
+        starts = np.linspace(
+            0,
+            windows_per_trajectory - 1,
+            num=count,
+            dtype=int,
+        )
+        selected_indices.extend(
+            int(start) * trajectory_count + trajectory_index for start in starts
+        )
+
+    indices = np.asarray(selected_indices, dtype=np.int64)
+    if indices.size != sample_count or np.unique(indices).size != sample_count:
+        raise RuntimeError("Balanced training-window subsampling produced duplicates")
+    return indices
+
+
 def create_dataloaders(
     cfg: DictConfig,
     values: Union[np.ndarray, torch.Tensor, "TimeSeriesData"],
@@ -184,6 +226,15 @@ def create_training_sampling_dataloaders(
     )
     max_train_samples = cfg.data.training_sampling.get("max_train_samples")
     if max_train_samples is not None:
+        window_selection = cfg.data.training_sampling.get(
+            "window_selection",
+            "balanced_full_trajectory",
+        )
+        if window_selection != "balanced_full_trajectory":
+            raise ValueError(
+                "data.training_sampling.window_selection must be "
+                "'balanced_full_trajectory'"
+            )
         available_train_samples = len(training_loader.dataset)
         sample_count = int(max_train_samples)
         if sample_count <= 0 or sample_count > available_train_samples:
@@ -198,24 +249,11 @@ def create_training_sampling_dataloaders(
                     "Balanced window subsampling requires equal windows per trajectory"
                 )
             windows_per_trajectory = available_train_samples // trajectory_count
-            base_count, extra_count = divmod(sample_count, trajectory_count)
-            if base_count > windows_per_trajectory:
-                raise ValueError("Requested too many windows per trajectory")
-            selected_indices = []
-            for trajectory_index in range(trajectory_count):
-                count = base_count + int(trajectory_index < extra_count)
-                starts = np.linspace(
-                    0,
-                    windows_per_trajectory - 1,
-                    num=count,
-                    dtype=int,
-                )
-                selected_indices.extend(
-                    int(start) * trajectory_count + trajectory_index
-                    for start in starts
-                )
-            if len(selected_indices) != sample_count or len(set(selected_indices)) != sample_count:
-                raise RuntimeError("Balanced training-window subsampling produced duplicates")
+            selected_indices = balanced_full_trajectory_window_indices(
+                trajectory_count=trajectory_count,
+                windows_per_trajectory=windows_per_trajectory,
+                sample_count=sample_count,
+            )
             training_loader = DataLoader(
                 TimeSeriesDataset(training_loader.dataset.sequence[selected_indices]),
                 batch_size=training_loader.batch_size,

@@ -197,12 +197,15 @@ def export_linear(
     )
     values = np.asarray(solution["values"][:trajectory_count])
     truth = _truth(equation, values)
-    results_path = final_root / "seed_0/results.json"
+    seed_directory = f"seed_{cfg.training.run_number}"
+    results_path = final_root / seed_directory / "results.json"
     results = json.loads(results_path.read_text(encoding="utf-8"))
     run_id = str(results["wandb"]["run_id"])
     project = str(results["wandb"]["project"])
     candidates = sorted(
-        final_root.glob(f"seed_0/artifacts/{project}/{run_id}/checkpoints/epoch=*.ckpt")
+        final_root.glob(
+            f"{seed_directory}/artifacts/{project}/{run_id}/checkpoints/epoch=*.ckpt"
+        )
     )
     if len(candidates) != 1:
         raise RuntimeError(
@@ -218,7 +221,7 @@ def export_linear(
     prediction = _predict(model, values, device=device, batch_size=batch_size)
     output_path = (
         final_root
-        / "seed_0"
+        / seed_directory
         / "diagnostics"
         / "jacobian_entries"
         / "clean_heldout.png"
@@ -230,14 +233,14 @@ def export_linear(
         output_path,
         title=(
             f"{title}: analytical vs estimated Jacobian entries\n"
-            "noise=0.0, run=0, condition=clean_heldout"
+            f"noise=0.0, run={cfg.training.run_number}, condition=clean_heldout"
         ),
     )
     return [
         {
             "experiment_config": experiment_config,
             "noise": 0.0,
-            "run_number": 0,
+            "run_number": int(cfg.training.run_number),
             "wandb_run_id": run_id,
             "condition": condition_name,
             "checkpoint": _relative(checkpoint_path, repository_root),

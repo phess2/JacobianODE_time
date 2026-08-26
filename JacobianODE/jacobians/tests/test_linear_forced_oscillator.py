@@ -15,6 +15,7 @@ from ..data import (
     make_training_sampling_trajectories,
     postprocess_data,
 )
+from ..data.dataloaders import balanced_full_trajectory_window_indices
 from ..lightning_base import _add_observation_noise, _prepare_trajectory_inputs
 from ..nonautonomous import (
     compute_augmented_jacobian_metrics,
@@ -627,3 +628,168 @@ def test_geometry_training_window_counts_are_exactly_matched():
         )
         assert len(train_loader.dataset) == 22500
         assert train_loader.dataset.sequence.shape[0] == 22500
+
+
+def test_xvt_long_trajectory_experiment_preserves_controlled_contracts():
+    reference = initialize_config(
+        load_config(
+            overrides=["+experiment=linear_forced_geometry_xvt_fixed_budget"]
+        )
+    )
+    long = initialize_config(
+        load_config(
+            overrides=[
+                "+experiment=linear_forced_geometry_xvt_long_trajectories_fixed_budget"
+            ]
+        )
+    )
+
+    assert long.data.flow == reference.data.flow
+    assert long.data.trajectory_params == reference.data.trajectory_params
+    assert long.data.train_test_params == reference.data.train_test_params
+    assert long.data.heldout_test == reference.data.heldout_test
+    assert long.data.augmentation == reference.data.augmentation
+    assert long.data.postprocessing == reference.data.postprocessing
+    assert long.model == reference.model
+    assert long.data.flow.random_state == 42
+    assert long.data.trajectory_params.num_ics == 32
+    assert long.data.train_test_params.train_percent == pytest.approx(26 / 32)
+    assert long.data.train_test_params.test_percent == 0.0
+    assert long.data.heldout_test.random_state == 43
+    assert long.data.heldout_test.num_ics == 8
+    assert long.data.heldout_test.obs_noise == 0.0
+    assert long.training.run_number == 1
+    assert long.data.flow.random_state + long.training.run_number == 43
+    assert long.training.lightning.direct is True
+    assert long.training.lightning.loop_closure_training is True
+    assert long.training.lightning.loop_closure_weight == pytest.approx(1.0e-4)
+
+    sampling = long.data.training_sampling
+    trajectory = sampling.trajectory_params
+    assert sampling.window_selection == "balanced_full_trajectory"
+    assert trajectory.n_periods == 12
+    assert trajectory.pts_per_period == 100
+    assert trajectory.resample_dt == pytest.approx(
+        reference.data.training_sampling.trajectory_params.resample_dt
+    )
+    assert trajectory.anchor_count == 60
+    assert trajectory.num_ics == 420
+    assert trajectory.include_anchor is True
+    assert list(trajectory.branching_directions) == ["x", "v", "t"]
+    assert list(trajectory.initial_state_ranges) == [[-1.0, 1.0], [-1.0, 1.0]]
+    assert list(trajectory.initial_phase_range) == pytest.approx([0.0, 2.0 * np.pi])
+    assert list(trajectory.initial_cycle_range) == [0, 11]
+    assert trajectory.branching_perturbations.x == pytest.approx(0.027)
+    assert trajectory.branching_perturbations.v == pytest.approx(0.028)
+    assert trajectory.branching_perturbations.t == pytest.approx(np.pi / 12.0)
+
+    assert long.data.flow._target_.endswith("LinearForcedOscillator")
+    assert list(long.data.augmentation.state_order) == ["x", "v", "t"]
+    assert long.data.augmentation.time_representation == "unwrapped"
+    assert long.data.augmentation.physical_state_dim + 1 == 3
+    assert float(long.data.trajectory_params.noise) == 0.0
+    assert float(trajectory.noise) == 0.0
+    assert float(long.data.postprocessing.obs_noise) == 0.0
+    assert float(long.training.lightning.obs_noise_scale) == 0.0
+    assert long.training.lightning.training_perturbation_fraction is None
+
+    assert long.training.trainer_params.max_epochs == 100
+    assert long.training.trainer_params.limit_train_batches == 500
+    assert long.training.trainer_params.accumulate_grad_batches == 4
+    assert long.training.batch_size == 16
+    assert long.training.early_stopping.enabled is False
+    assert long.training.model_checkpoint.monitor == "val jac forcing_entry_rmse"
+    assert long.training.model_checkpoint.mode == "min"
+    assert long.training.model_checkpoint.save_top_k == 1
+    assert long.training.trajectory_model_checkpoint.monitor == "trajectory val_loss"
+    assert long.training.trajectory_model_checkpoint.mode == "min"
+    assert long.training.trajectory_model_checkpoint.save_top_k == 1
+    available_windows = 420 * (12 * 100 - 25)
+    assert available_windows == 493_500
+    assert long.data.training_sampling.max_train_samples == 22_500
+    assert int(np.ceil(22_500 / 16)) == 1_407
+    assert 100 * 500 == 50_000
+    assert 100 * 500 * 16 == 800_000
+    assert 100 * 500 // 4 == 12_500
+
+    unique_fragment = "xvt_long_12period_fixed_budget/seed_1"
+    assert unique_fragment in long.training.logger.save_dir
+    assert unique_fragment in long.evaluation.diagnostic_dir
+    assert unique_fragment in long.evaluation.results_output
+    assert long.training.logger.group == "linear-forced-xvt-long-12period-fixed-budget"
+
+
+def test_xvt_long_branches_have_matched_geometry_and_twelve_period_duration():
+    cfg = initialize_config(
+        load_config(
+            overrides=[
+                "+experiment=linear_forced_geometry_xvt_long_trajectories_fixed_budget"
+            ]
+        )
+    )
+    equation, solution, sampled_dt = make_training_sampling_trajectories(
+        cfg,
+        save_file=False,
+    )
+    values = np.asarray(solution["values"])
+    assert values.shape == (420, 1200, 3)
+
+    forcing_period = 2.0 * np.pi / float(equation.omega)
+    reference_dt = forcing_period * 12.0 / (12 * 100 - 1)
+    assert sampled_dt == pytest.approx(reference_dt)
+    np.testing.assert_allclose(
+        values[:, -1, 2] - values[:, 0, 2],
+        12.0 * forcing_period,
+    )
+
+    starts = values[:, 0].reshape(60, 7, 3)
+    anchors = starts[:, 0]
+    eps = cfg.data.training_sampling.trajectory_params.branching_perturbations
+    expected_displacements = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [float(eps.x), 0.0, 0.0],
+            [-float(eps.x), 0.0, 0.0],
+            [0.0, float(eps.v), 0.0],
+            [0.0, -float(eps.v), 0.0],
+            [0.0, 0.0, float(eps.t)],
+            [0.0, 0.0, -float(eps.t)],
+        ]
+    )
+    np.testing.assert_allclose(
+        starts - anchors[:, np.newaxis],
+        np.broadcast_to(expected_displacements, starts.shape),
+    )
+    assert np.all(anchors[:, :2] >= -1.0)
+    assert np.all(anchors[:, :2] <= 1.0)
+    phases = np.mod(float(equation.omega) * anchors[:, 2], 2.0 * np.pi)
+    assert np.ptp(phases) > 0.9 * 2.0 * np.pi
+    cycles = np.floor(float(equation.omega) * anchors[:, 2] / (2.0 * np.pi))
+    assert np.min(cycles) == 0
+    assert np.max(cycles) == 10
+    assert np.max(values[..., 2]) > 12.0 * forcing_period
+    assert np.max(values[..., 2]) < 23.0 * forcing_period + float(eps.t)
+
+
+def test_xvt_long_window_selection_spans_every_complete_trajectory():
+    trajectory_count = 420
+    points_per_trajectory = 12 * 100
+    sequence_length = 25
+    windows_per_trajectory = points_per_trajectory - sequence_length
+    sample_count = 22_500
+    indices = balanced_full_trajectory_window_indices(
+        trajectory_count=trajectory_count,
+        windows_per_trajectory=windows_per_trajectory,
+        sample_count=sample_count,
+    )
+
+    assert indices.shape == (sample_count,)
+    assert np.unique(indices).size == sample_count
+    starts = indices // trajectory_count
+    trajectories = indices % trajectory_count
+    for trajectory_index in range(trajectory_count):
+        trajectory_starts = starts[trajectories == trajectory_index]
+        assert trajectory_starts[0] == 0
+        assert trajectory_starts[-1] == windows_per_trajectory - 1
+        assert np.all(np.diff(trajectory_starts) > 0)
+    assert np.count_nonzero(starts >= windows_per_trajectory // 2) > sample_count // 3
