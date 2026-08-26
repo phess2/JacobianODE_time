@@ -20,6 +20,7 @@ Generated files under `outputs/` are intentionally not version controlled. Links
 | 2026-08-25 | Fixed-budget `x/v/t`-branched linear forced oscillator | One 50,000-batch seed-43 run complete |
 | 2026-08-25 | Twelve-period `x/v/t`-branched linear forced oscillator | One 50,000-batch seed-43 run complete |
 | 2026-08-25 | Linear forced oscillator with exact sine/cosine phase augmentation | Sanity checks and ten matched five-seed models complete |
+| 2026-08-25 | Fourier-forced linear oscillator with raw time versus known periodic phase | Preflight, sanity check, and ten matched five-seed models complete |
 
 <details>
 <summary><strong>2026-08-17–2026-08-20 — Autonomous benchmark reproduction</strong></summary>
@@ -91,8 +92,6 @@ This plot overlays analytical 64-dimensional Lorenz-96 trajectories with 10-step
 ![Lorenz-96 64D 10-step forecasts](outputs/autonomous_benchmark/evaluation/figure4/panels/panel_B.png)
 
 </details>
-
-
 
 <details>
 <summary><strong>2026-08-20–2026-08-22 — Forced Duffing with varied and held-out initial phases</strong></summary>
@@ -1123,5 +1122,179 @@ This plot directly contrasts the failed raw-time `J[v,t]` recovery with the phas
 Yes: replacing raw time with the known unit-circle phase makes the external-input contribution substantially identifiable. External-entry NRMSE decreases by 98.6%, from approximately one full signal RMS to `0.0145`, and the recovered `J[v,c]` is centered within `7.51e-6` of `A=0.3`. The unused quadrature derivative remains small, although the time plots show residual phase-dependent ripple of a few `10^-3` in all learned constant entries rather than perfectly constant estimates.
 
 Recovery of the autonomous physical dynamics is preserved and materially improved: physical-block RMSE decreases by 94.1% and its R² rises from `0.9678` to `0.99989`. Trajectory accuracy also becomes essentially exact. Because data, physical trajectories, optimizer, architecture apart from the required input/output dimensions, losses, loop closure, validation selection, held-out procedure, and seeds were matched, this result isolates the representation change. It supports the conclusion that the raw-time failure was primarily a periodic-input parameterization/identifiability problem, not a failure to learn the oscillator's autonomous physical dynamics. No weaker periodic prior or higher-dimensional follow-up was launched.
+
+</details>
+
+<details>
+<summary><strong>2026-08-25 — Fourier-forced linear oscillator: raw time versus known periodic phase</strong></summary>
+
+### Motivation
+
+This controlled experiment weakens the preceding exact-sinusoid prior from “the input itself is a sinusoid” to “the input is an unknown smooth function of a known repeating phase.” The physical trajectories, data volume and short-reset geometry, architecture, optimizer and scheduler, direct trajectory-plus-loop-closure objective, validation and held-out splits, and five model seeds are matched between a raw-time `(x,v,t)` control and a periodic-phase `(x,v,c,s)` condition. Only the representation and the exactly fixed generator rows differ.
+
+### Exact forcing and configuration
+
+- Periodic-phase config: [`linear_forced_fourier_phase.yaml`](JacobianODE/jacobians/conf/experiment/linear_forced_fourier_phase.yaml)
+- Matched raw-time config: [`linear_forced_fourier_raw_time.yaml`](JacobianODE/jacobians/conf/experiment/linear_forced_fourier_raw_time.yaml)
+- Sanity config: [`linear_forced_fourier_phase_sanity.yaml`](JacobianODE/jacobians/conf/experiment/linear_forced_fourier_phase_sanity.yaml)
+- Data configs: [`periodic phase`](JacobianODE/jacobians/conf/data/linear_forced_fourier_phase_oscillator.yaml) and [`raw time`](JacobianODE/jacobians/conf/data/linear_forced_fourier_oscillator.yaml)
+- Preflight: [`script`](scripts/preflight_linear_forced_fourier_phase.py) and [`JSON`](outputs/linear_forced_oscillator/fourier_phase/preflight/preflight.json)
+- Collector: [`collect_linear_forced_fourier_phase.py`](scripts/collect_linear_forced_fourier_phase.py)
+- Raw per-run table: [`multiseed_metrics.csv`](outputs/linear_forced_oscillator/fourier_phase/multiseed_metrics.csv)
+- Machine-readable comparison: [`comparison.json`](outputs/linear_forced_oscillator/fourier_phase/comparison.json)
+- Launchers: [`matched lane`](scripts/slurm/run_linear_forced_fourier_matched.sbatch), [`condition lane`](scripts/slurm/run_linear_forced_fourier_lane.sbatch), and [`single-seed phase array`](scripts/slurm/run_linear_forced_fourier_phase.sbatch)
+
+The implementation adds `LinearForcedFourierOscillator` and `LinearForcedFourierPhaseOscillator` in [`flows.py`](JacobianODE/dysts_sim/flows.py), with direct-time Fourier evaluation for the control, explicit polynomial `(c+is)^k` evaluation for phase, and analytical Jacobians in both representations. New flow metadata JSON and Hydra data/experiment YAML files make every forcing coefficient and seed part of the resolved configuration. [`trajectory.py`](JacobianODE/jacobians/data/trajectory.py) includes both systems in cache identity; [`nonautonomous.py`](JacobianODE/jacobians/nonautonomous.py) records aggregate, physical-block, per-entry, and both phase-column metrics; [`trainer.py`](JacobianODE/jacobians/training/trainer.py) serializes the exact Fourier metadata; and [`logging.py`](JacobianODE/jacobians/training/logging.py) avoids a W&B API lookup only when W&B is explicitly offline/disabled. Focused system, Jacobian, fixed-row, learned-output-dimension, and matched-data tests were added to [`test_linear_forced_oscillator.py`](JacobianODE/jacobians/tests/test_linear_forced_oscillator.py). No model architecture, loss, or optimizer implementation was changed for this experiment.
+
+The fixed base frequency is `omega_0=0.8`. NumPy `default_rng(2026)` drew independent normal coefficients with standard deviation `1/k`, followed by one common RMS-matching scale factor `0.23642138045713512`. The reference sinusoid amplitude is `A=0.3`, so the target RMS is `A/sqrt(2)=0.21213203435596423`; the analytical Fourier RMS is `0.21213203435596426`.
+
+| `k` | cosine coefficient `a_k` | sine coefficient `b_k` |
+|---:|---:|---:|
+| 1 | `-0.18751111044841037` | `0.15090652378877809` |
+| 2 | `0.028438097476231904` | `-0.034523134807298336` |
+| 3 | `-0.1494440311231503` | `-0.02458383026779908` |
+| 4 | `0.08249756862672843` | `0.01795829427049204` |
+
+There is no DC term. Both systems use `k=1.0`, damping `c=0.2`, solver step `0.005`, zero observation/process noise, and exactly matched sampled physical trajectories. Training uses 312 independent one-period resets with 100 points, sampled interval `0.052403547182481955`, uniform `x,v` initial conditions in `[-1,1]`, uniform phase, cycles `[0,11)`, and development seed 42. The clean held-out set uses seed 43, eight trajectories, eight periods, 150 points per period, and zero observation noise. Model seeds are 42–46.
+
+The phase condition supplies only `(x,v,cos(0.8t),sin(0.8t))`. The forcing is the explicit degree-four polynomial generated by `(c+is)^k`; neither raw time nor scalar forcing is provided. The MLP learns exactly eight outputs, the first two rows of the 4x4 Jacobian. The registered non-parameter buffer fixes the final rows to `[0,0,0,-0.8]` and `[0,0,0.8,0]`, with zero error in every production model. The raw-time control learns the first two rows of its 3x3 Jacobian and fixes its final row to zero.
+
+The architecture is the inherited four-layer SiLU MLP with hidden widths `[256,1024,2048,2048]`. AdamW, learning-rate schedule, 500-batch epoch limit, gradient accumulation 4, direct training, loop closure weight `1e-4`, prediction settings, validation-loss checkpoint selection, and percent-threshold early stopping are unchanged.
+
+Rerun from the repository root with:
+
+```bash
+.venv/bin/python scripts/preflight_linear_forced_fourier_phase.py
+WANDB_MODE=disabled .venv/bin/python -m JacobianODE.jacobians.run_jacobians +experiment=linear_forced_fourier_phase_sanity
+sbatch scripts/slurm/run_linear_forced_fourier_matched.sbatch
+sbatch scripts/slurm/run_linear_forced_fourier_lane.sbatch raw_time
+.venv/bin/python scripts/collect_linear_forced_fourier_phase.py
+```
+
+W&B network logging was disabled for these cluster runs; exact local run IDs, selected checkpoints, resolved configs, and overrides are indexed in `comparison.json`.
+
+### Preflight and sanity
+
+Every preflight check passed. The maximum `|c^2+s^2-1|` was `2.22045e-16`; polynomial versus direct-time Fourier forcing differed by at most `2.27596e-15`; matched phase/raw physical trajectories differed by exactly `0`; and the off-circle analytical Jacobian agreed with centered finite differences to `3.25067e-11`. The phase rows were an exact model buffer with zero error and only eight top-row entries were learned. The one-epoch, two-batch local sanity run completed data loading, training, checkpointing, held-out evaluation, and result serialization end to end.
+
+This diagnostic shows the fixed forcing over four periods.
+
+![Fourier forcing over four periods](outputs/linear_forced_oscillator/fourier_phase/preflight/forcing_over_four_periods.png)
+
+This diagnostic separates the four harmonic contributions.
+
+![Fourier harmonic contributions](outputs/linear_forced_oscillator/fourier_phase/preflight/harmonic_contributions.png)
+
+This diagnostic shows the exact phase coordinates used by the model.
+
+![Exact sine/cosine phase coordinates](outputs/linear_forced_oscillator/fourier_phase/preflight/phase_coordinates.png)
+
+These diagnostics show the two analytical ambient forcing derivatives over several periods.
+
+![True forcing derivative with respect to c](outputs/linear_forced_oscillator/fourier_phase/preflight/true_du_dc.png)
+
+![True forcing derivative with respect to s](outputs/linear_forced_oscillator/fourier_phase/preflight/true_du_ds.png)
+
+### Cluster execution and selected checkpoints
+
+All useful jobs ran on `ou_bcs_normal`. Job `21238805` completed all five raw-time seeds in `00:56:43`. Job `21235557` completed phase seeds 42–44 and was canceled after `03:16:24` when it began a duplicate seed 45; the already-running authoritative seed-45 job was retained. Phase seed 46 job `21243823_4` completed in `00:26:29`, and phase seed 45 job `21245801_3` completed in `00:43:34`. The canceled duplicate produced no `results.json` and is not used by the collector.
+
+| Condition | Model seed | Epochs completed | Selected checkpoint epoch | Local run ID |
+|---|---:|---:|---:|---|
+| raw time | 42 | 7 | 4 | `k7lyityx` |
+| raw time | 43 | 10 | 7 | `kt044nxq` |
+| raw time | 44 | 6 | 3 | `7dq8vjzg` |
+| raw time | 45 | 5 | 2 | `tslnsg2h` |
+| raw time | 46 | 8 | 7 | `op1xsqfm` |
+| periodic phase | 42 | 35 | 32 | `v8rh9xe7` |
+| periodic phase | 43 | 46 | 44 | `grxq9y9z` |
+| periodic phase | 44 | 40 | 38 | `tsu24v8g` |
+| periodic phase | 45 | 27 | 24 | `13onwds7` |
+| periodic phase | 46 | 27 | 24 | `9cf6ffqa` |
+
+### Common clean held-out evaluation
+
+Values are mean ± sample standard deviation over the same five initialization seeds. The two representations use exactly identical physical held-out trajectories (`max_abs_difference=0`).
+
+| Metric | Raw time `(x,v,t)` | Periodic phase `(x,v,c,s)` |
+|---|---:|---:|
+| Physical trajectory MSE | `1.52335e-3 ± 4.68e-5` | `4.68479e-6 ± 1.07e-6` |
+| Physical trajectory R² | `0.977122 ± 0.000989` | `0.999915 ± 0.000028` |
+| Full learned-row RMSE | `0.161196 ± 0.004740` | `0.579551 ± 0.311426` |
+| Full learned-row NRMSE | `0.268323 ± 0.007891` | `1.051318 ± 0.564933` |
+| Full learned-row R² | `0.927730 ± 0.004290` | `-0.364408 ± 1.366423` |
+| Physical 2x2 block RMSE | `0.081849 ± 0.013077` | `0.057952 ± 0.007858` |
+| Physical 2x2 block NRMSE | `0.114611 ± 0.018312` | `0.081149 ± 0.011004` |
+| Physical 2x2 block R² | `0.986530 ± 0.004562` | `0.993285 ± 0.001713` |
+| Fixed row(s), maximum absolute error | `0` | `0` |
+
+Individual physical-entry RMSE values are:
+
+| Analytical entry | Raw time | Periodic phase |
+|---|---:|---:|
+| `dx_dot/dx = 0` | `0.008485 ± 0.005879` | `0.005332 ± 0.001657` |
+| `dx_dot/dv = 1` | `0.089655 ± 0.009778` | `0.009890 ± 0.003151` |
+| `dv_dot/dx = -1` | `0.107326 ± 0.022868` | `0.075141 ± 0.014694` |
+| `dv_dot/dv = -0.2` | `0.082754 ± 0.020752` | `0.087298 ± 0.008305` |
+
+The matched raw-time forcing-column result is:
+
+| Entry / metric | Mean ± sample SD |
+|---|---:|
+| `dx_dot/dt` RMSE | `0.009707 ± 0.009230` |
+| `dv_dot/dt` RMSE | `0.358470 ± 0.002669` |
+| `dv_dot/dt` NRMSE | `1.012170 ± 0.007537` |
+| `dv_dot/dt` R² | `-0.024535 ± 0.015295` |
+| `dv_dot/dt` correlation | `0.013642 ± 0.029821` |
+
+The periodic-phase forcing-column result is:
+
+| Entry / metric | Mean ± sample SD |
+|---|---:|
+| `dx_dot/dc` RMSE | `0.021695 ± 0.010173` |
+| `dx_dot/ds` RMSE | `0.025497 ± 0.011056` |
+| `dv_dot/dc` RMSE | `1.196766 ± 0.642640` |
+| `dv_dot/dc` NRMSE | `2.668233 ± 1.432790` |
+| `dv_dot/dc` R² | `-9.575626 ± 10.935085` |
+| `dv_dot/dc` correlation | `0.486591 ± 0.091500` |
+| `dv_dot/ds` RMSE | `1.109668 ± 0.611156` |
+| `dv_dot/ds` NRMSE | `2.546175 ± 1.402321` |
+| `dv_dot/ds` R² | `-8.179176 ± 8.948279` |
+| `dv_dot/ds` correlation | `0.312988 ± 0.368594` |
+| Both forcing columns RMSE / NRMSE / R² | `0.817158 ± 0.441278` / `2.613281 ± 1.411213` / `-7.428437 ± 8.473167` |
+
+This plot shows true and learned `dv_dot/dc` and `dv_dot/ds` along clean held-out trajectory 0; thin lines are individual seeds and the orange line is their mean.
+
+![Periodic-phase forcing derivatives](outputs/linear_forced_oscillator/fourier_phase/phase_forcing_derivatives.png)
+
+This plot shows the true and learned raw-time forcing derivative on the exactly matched physical trajectory.
+
+![Matched raw-time forcing derivative](outputs/linear_forced_oscillator/fourier_phase/raw_time_forcing_derivative.png)
+
+This two-dimensional phase-circle plot compares true ambient forcing components with the five-seed learned mean at `x=v=0`.
+
+![Forcing-related Jacobian over the phase circle](outputs/linear_forced_oscillator/fourier_phase/phase_circle_forcing_jacobian.png)
+
+This component grid shows all eight learned periodic-phase Jacobian entries over one forcing period on clean held-out trajectory 0, with every seed, the five-seed mean, analytical truth, and RMSE over the plotted seed/time samples.
+
+![All learned periodic-phase Jacobian components](outputs/linear_forced_oscillator/fourier_phase/phase_learned_jacobian_components.png)
+
+This matched component grid shows all six learned raw-time Jacobian entries over the same physical forcing period and uses the same seed/mean/truth conventions.
+
+![All learned raw-time Jacobian components](outputs/linear_forced_oscillator/fourier_phase/raw_time_learned_jacobian_components.png)
+
+This six-panel summary compares trajectory, physical-block, full learned-row, and forcing-derivative metrics with mean ± sample standard deviation.
+
+![Matched Fourier raw-time versus periodic-phase comparison](outputs/linear_forced_oscillator/fourier_phase/matched_multiseed_comparison.png)
+
+### Phase-circle geometry diagnostic
+
+The observed phase dynamics move only in the tangent direction `(-s,c)`. A post-hoc decomposition, with no change to training, shows that the corresponding directional derivative `-s*dv_dot/dc + c*dv_dot/ds` is recovered consistently: RMSE `0.062748 ± 0.010451`, NRMSE `0.142809 ± 0.023785`, R² `0.979153 ± 0.006771`, and correlation `0.994125 ± 0.001001`. The radial combination `c*dv_dot/dc + s*dv_dot/ds`, which is never probed because every example lies on `c^2+s^2=1`, is not recovered: NRMSE `3.704930 ± 1.999515` and R² `-15.924957 ± 16.980795`.
+
+### Interpretation
+
+The weaker repeating-phase prior materially improves trajectory prediction and the physical 2x2 Jacobian block, and it makes the forcing derivative **along the observed phase-circle tangent** highly identifiable. It is nevertheless **not sufficient to recover the requested ambient input-related Jacobian columns** `dv_dot/dc` and `dv_dot/ds` individually. Their ensemble NRMSE values exceed `2.5`, their R² values are strongly negative and highly seed-dependent, and the full learned-row error is worse than raw time despite nearly exact trajectories.
+
+The reason is geometric: exact `(c,s)` data occupy a one-dimensional unit circle in a two-dimensional ambient phase plane. Values and tangent derivatives of the learned forcing are constrained on that circle, but its radial extension is not. Many smooth ambient functions therefore agree with every observed trajectory while having different `partial/partial c` and `partial/partial s`. The experiment answers the stated question negatively for the full ambient Jacobian, while showing a positive and reproducible result for the physically exercised tangent derivative. No orthogonality loss, low-rank constraint, derivative-variability penalty, extra Fourier input, direct forcing access, or subsequent experiment was introduced.
 
 </details>

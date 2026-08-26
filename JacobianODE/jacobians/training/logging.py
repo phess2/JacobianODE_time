@@ -189,6 +189,12 @@ def _deduplicate_run_name(
     log: Optional[logging.Logger],
 ) -> str:
     """Check for existing runs and add version suffix if needed."""
+    if os.environ.get("WANDB_MODE", "").lower() in {
+        "offline",
+        "disabled",
+        "dryrun",
+    }:
+        return name
     api = wandb.Api()
     project_path = f"{entity}/{project}" if entity else project
 

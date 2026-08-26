@@ -1,0 +1,35 @@
+{
+  "LinearForcedFourierOscillator": {
+    "bifurcation_parameter": null,
+    "citation": null,
+    "correlation_dimension": null,
+    "delay": false,
+    "description": "Linear oscillator driven by a reproducible four-harmonic Fourier forcing with raw time as the augmented state.",
+    "dt": 0.005,
+    "embedding_dimension": 3,
+    "hamiltonian": false,
+    "initial_conditions": [0.0, 0.0, 0.0],
+    "kaplan_yorke_dimension": null,
+    "lyapunov_spectrum_estimated": null,
+    "maximum_lyapunov_estimated": null,
+    "multiscale_entropy": null,
+    "nonautonomous": false,
+    "parameters": {
+      "k": 1.0,
+      "c": 0.2,
+      "omega": 0.8,
+      "harmonic_count": 4,
+      "cosine_coefficients": [-0.18751111044841037, 0.028438097476231904, -0.1494440311231503, 0.08249756862672843],
+      "sine_coefficients": [0.15090652378877809, -0.034523134807298336, -0.02458383026779908, 0.01795829427049204],
+      "forcing_seed": 2026,
+      "coefficient_scale": 0.23642138045713512,
+      "target_rms": 0.21213203435596423,
+      "reference_amplitude": 0.3
+    },
+    "period": 7.853981633974483,
+    "pesin_entropy": null,
+    "positive_only": false,
+    "unbounded_indices": [2],
+    "vectorize": false
+  }
+}

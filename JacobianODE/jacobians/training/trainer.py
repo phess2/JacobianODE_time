@@ -442,6 +442,22 @@ def build_test_result_payload(
             else None
         ),
     }
+    if "harmonic_count" in cfg.data.flow:
+        experiment["fourier_forcing"] = {
+            name: OmegaConf.to_container(cfg.data.flow[name], resolve=True)
+            if OmegaConf.is_config(cfg.data.flow[name])
+            else cfg.data.flow[name]
+            for name in (
+                "harmonic_count",
+                "cosine_coefficients",
+                "sine_coefficients",
+                "forcing_seed",
+                "coefficient_scale",
+                "target_rms",
+                "reference_amplitude",
+                "omega",
+            )
+        }
     training_sampling = cfg.data.get("training_sampling")
     if training_sampling is not None and training_sampling.get("enabled", False):
         experiment["training_sampling"] = OmegaConf.to_container(

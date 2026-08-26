@@ -110,6 +110,71 @@ def test_exact_phase_rhs_and_constant_jacobian_match_requested_matrix():
     np.testing.assert_allclose(analytic, numerical, rtol=1e-6, atol=1e-7)
 
 
+def test_fourier_phase_polynomial_and_ambient_jacobian_are_exact():
+    cfg = load_config(overrides=["data=linear_forced_fourier_phase_oscillator"])
+    equation = instantiate(cfg.data.flow)
+    state = np.array([0.7, -0.25, 0.63, -0.27])
+    analytic = equation.jac(state, 99.0)
+    epsilon = 1.0e-6
+    numerical = np.column_stack(
+        [
+            (
+                equation.rhs(state + epsilon * np.eye(4)[index], 0.0)
+                - equation.rhs(state - epsilon * np.eye(4)[index], 0.0)
+            )
+            / (2.0 * epsilon)
+            for index in range(4)
+        ]
+    )
+
+    np.testing.assert_allclose(analytic, numerical, rtol=1e-6, atol=1e-7)
+    np.testing.assert_array_equal(
+        analytic[2:],
+        np.array([[0.0, 0.0, 0.0, -0.8], [0.0, 0.0, 0.8, 0.0]]),
+    )
+
+
+def test_fourier_phase_forcing_matches_direct_time_series_on_unit_circle():
+    phase = instantiate(
+        load_config(overrides=["data=linear_forced_fourier_phase_oscillator"]).data.flow
+    )
+    raw = instantiate(
+        load_config(overrides=["data=linear_forced_fourier_oscillator"]).data.flow
+    )
+    times = np.linspace(-2.0, 10.0, 101)
+    for time in times:
+        raw_state = np.array([0.0, 0.0, time])
+        phase_state = np.array(
+            [0.0, 0.0, np.cos(phase.omega * time), np.sin(phase.omega * time)]
+        )
+        assert phase.rhs(phase_state, 0.0)[1] == pytest.approx(
+            raw.rhs(raw_state, 0.0)[1], abs=2e-15
+        )
+
+
+def test_fourier_coefficients_are_seeded_once_and_match_prior_forcing_rms():
+    equation = instantiate(
+        load_config(overrides=["data=linear_forced_fourier_phase_oscillator"]).data.flow
+    )
+    rng = np.random.default_rng(2026)
+    harmonics = np.arange(1, 5, dtype=float)
+    raw_cosine = rng.normal(0.0, 1.0 / harmonics)
+    raw_sine = rng.normal(0.0, 1.0 / harmonics)
+    scale = 0.3 / np.sqrt(np.sum(raw_cosine**2 + raw_sine**2))
+
+    assert equation.omega == pytest.approx(0.8)
+    assert equation.forcing_seed == 2026
+    assert equation.harmonic_count == 4
+    assert equation.coefficient_scale == pytest.approx(scale)
+    np.testing.assert_array_equal(equation.cosine_coefficients, raw_cosine * scale)
+    np.testing.assert_array_equal(equation.sine_coefficients, raw_sine * scale)
+    assert np.sqrt(
+        0.5
+        * np.sum(
+            equation.cosine_coefficients**2 + equation.sine_coefficients**2
+        )
+    ) == pytest.approx(0.3 / np.sqrt(2.0))
+
 
 def test_explicit_forcing_trajectory_matches_time_augmented_physical_solution():
     raw = instantiate(load_config(overrides=["data=linear_forced_oscillator"]).data.flow)
@@ -182,7 +247,6 @@ def test_exact_phase_trajectory_is_raw_time_solution_with_unit_circle_transform(
         rtol=0.0,
         atol=4.0 * np.finfo(np.float64).eps,
     )
-
 
 
 def test_observation_noise_changes_physical_state_only_and_checks_clock():
@@ -350,6 +414,84 @@ def test_exact_phase_model_learns_only_top_rows_and_fixes_phase_generator():
     assert model.layers[-1].weight.grad is not None
 
 
+def test_fourier_phase_model_learns_only_top_rows_and_has_fixed_buffers():
+    cfg = initialize_config(
+        load_config(overrides=["+experiment=linear_forced_fourier_phase"])
+    )
+    model = instantiate(cfg.model.params)
+    batch = torch.randn(4, 7, 4)
+    output = model(batch).reshape(4, 7, 4, 4)
+    fixed = torch.tensor(
+        [[0.0, 0.0, 0.0, -0.8], [0.0, 0.0, 0.8, 0.0]]
+    )
+
+    assert model.layers[-1].out_features == 8
+    assert "fixed_final_jacobian_rows" not in dict(model.named_parameters())
+    assert "fixed_final_jacobian_rows" in dict(model.named_buffers())
+    torch.testing.assert_close(
+        output[..., 2:, :],
+        fixed.expand_as(output[..., 2:, :]),
+        rtol=0.0,
+        atol=0.0,
+    )
+    output.square().sum().backward()
+    assert model.layers[-1].weight.grad is not None
+    torch.testing.assert_close(
+        model.fixed_final_jacobian_rows,
+        fixed,
+        rtol=0.0,
+        atol=0.0,
+    )
+
+
+def test_fourier_raw_time_and_phase_experiments_are_matched_controls():
+    phase = initialize_config(
+        load_config(overrides=["+experiment=linear_forced_fourier_phase"])
+    )
+    raw = initialize_config(
+        load_config(overrides=["+experiment=linear_forced_fourier_raw_time"])
+    )
+
+    for name in (
+        "k",
+        "c",
+        "omega",
+        "harmonic_count",
+        "cosine_coefficients",
+        "sine_coefficients",
+        "forcing_seed",
+        "coefficient_scale",
+        "target_rms",
+        "reference_amplitude",
+        "random_state",
+    ):
+        assert phase.data.flow[name] == raw.data.flow[name]
+    assert phase.data.trajectory_params == raw.data.trajectory_params
+    assert phase.data.training_sampling.trajectory_params == raw.data.training_sampling.trajectory_params
+    assert phase.data.postprocessing == raw.data.postprocessing
+    assert phase.data.train_test_params == raw.data.train_test_params
+    assert phase.evaluation.test_conditions == raw.evaluation.test_conditions
+    assert phase.training.lightning == raw.training.lightning
+    assert phase.training.trainer_params == raw.training.trainer_params
+    assert phase.training.early_stopping == raw.training.early_stopping
+    assert phase.data.trajectory_params.n_periods == 8
+    assert phase.data.trajectory_params.pts_per_period == 150
+    assert phase.data.training_sampling.trajectory_params.num_ics == 312
+    assert phase.data.training_sampling.trajectory_params.pts_per_period == 100
+    assert phase.data.training_sampling.trajectory_params.resample_dt == pytest.approx(
+        0.052403547182481955
+    )
+    assert phase.data.postprocessing.obs_noise == 0.0
+    assert list(phase.data.postprocessing.noise_apply_indices) == [0, 1]
+    assert phase.model.params.hidden_dim == raw.model.params.hidden_dim
+    assert phase.model.params.num_layers == raw.model.params.num_layers
+    assert phase.model.params.activation == raw.model.params.activation
+    assert phase.model.params.input_dim == 4
+    assert raw.model.params.input_dim == 3
+    assert phase.model.params.fixed_final_jacobian_rows is not None
+    assert raw.model.params.zero_final_jacobian_row is True
+
+
 def test_exact_phase_short_resets_match_raw_time_physical_training_data():
     phase_cfg = initialize_config(
         load_config(overrides=["+experiment=linear_forced_phase"])
@@ -382,7 +524,6 @@ def test_exact_phase_short_resets_match_raw_time_physical_training_data():
         rtol=0.0,
         atol=4.0 * np.finfo(np.float64).eps,
     )
-
 
 
 def test_explicit_forcing_metrics_use_constant_unit_sensitivity():

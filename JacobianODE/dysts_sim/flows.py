@@ -441,6 +441,110 @@ class LinearForcedOscillator(ForcedDuffing):
         return super().make_trajectory(*args, noise=noise, **kwargs)
 
 
+class LinearForcedFourierOscillator(LinearForcedOscillator):
+    """Linear oscillator driven by a fixed finite Fourier series in raw time."""
+
+    state_labels = ("x", "v", "t")
+
+    def _load_data(self):
+        metadata_path = (
+            Path(__file__).with_name("data")
+            / "linear_forced_fourier_oscillator.json"
+        )
+        with metadata_path.open("r", encoding="utf-8") as file:
+            return json.load(file)[self.name]
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        if self.omega <= 0:
+            raise ValueError("LinearForcedFourierOscillator omega must be positive")
+        if self.harmonic_count != 4:
+            raise ValueError("The controlled Fourier experiment requires four harmonics")
+        if self.forcing_seed != 2026:
+            raise ValueError("The controlled Fourier experiment requires forcing_seed=2026")
+        if self.cosine_coefficients.shape != (self.harmonic_count,):
+            raise ValueError("cosine_coefficients must match harmonic_count")
+        if self.sine_coefficients.shape != (self.harmonic_count,):
+            raise ValueError("sine_coefficients must match harmonic_count")
+        if not np.isclose(
+            np.sqrt(
+                0.5
+                * np.sum(
+                    self.cosine_coefficients**2 + self.sine_coefficients**2
+                )
+            ),
+            self.target_rms,
+            rtol=1e-14,
+            atol=1e-15,
+        ):
+            raise ValueError("Fourier coefficients do not match target_rms")
+        self.period = 2.0 * np.pi / self.omega
+
+    @staticjit
+    def _rhs(
+        x,
+        v,
+        augmented_time,
+        integration_time,
+        k,
+        c,
+        omega,
+        harmonic_count,
+        cosine_coefficients,
+        sine_coefficients,
+        forcing_seed,
+        coefficient_scale,
+        target_rms,
+        reference_amplitude,
+    ):
+        forcing = 0.0
+        for index in range(harmonic_count):
+            harmonic = index + 1
+            phase = harmonic * omega * augmented_time
+            forcing += (
+                cosine_coefficients[index] * np.cos(phase)
+                + sine_coefficients[index] * np.sin(phase)
+            )
+        return np.array(
+            [v, -k * x - c * v + forcing, 1.0],
+            dtype=np.float64,
+        )
+
+    @staticjit
+    def _jac(
+        x,
+        v,
+        augmented_time,
+        integration_time,
+        k,
+        c,
+        omega,
+        harmonic_count,
+        cosine_coefficients,
+        sine_coefficients,
+        forcing_seed,
+        coefficient_scale,
+        target_rms,
+        reference_amplitude,
+    ):
+        forcing_derivative = 0.0
+        for index in range(harmonic_count):
+            harmonic = index + 1
+            phase = harmonic * omega * augmented_time
+            forcing_derivative += harmonic * omega * (
+                -cosine_coefficients[index] * np.sin(phase)
+                + sine_coefficients[index] * np.cos(phase)
+            )
+        return np.array(
+            [
+                [0.0, 1.0, 0.0],
+                [-k, -c, forcing_derivative],
+                [0.0, 0.0, 0.0],
+            ],
+            dtype=np.float64,
+        )
+
+
 class LinearForcedQuadratureOscillator(DynSys):
     """Linear forced oscillator with the known drive as autonomous coordinates.
 
@@ -704,6 +808,181 @@ class LinearForcedPhaseOscillator(DynSys):
             }
         return values
 
+
+class LinearForcedFourierPhaseOscillator(LinearForcedPhaseOscillator):
+    """Fourier-forced oscillator with exact unit-circle phase coordinates."""
+
+    def _load_data(self):
+        metadata_path = (
+            Path(__file__).with_name("data")
+            / "linear_forced_fourier_phase_oscillator.json"
+        )
+        with metadata_path.open("r", encoding="utf-8") as file:
+            return json.load(file)[self.name]
+
+    def __init__(self, **kwargs):
+        DynSys.__init__(self, **kwargs)
+        if self.k <= 0:
+            raise ValueError("LinearForcedFourierPhaseOscillator k must be positive")
+        if self.c < 0:
+            raise ValueError("LinearForcedFourierPhaseOscillator c must be non-negative")
+        if self.omega <= 0:
+            raise ValueError("LinearForcedFourierPhaseOscillator omega must be positive")
+        if self.harmonic_count != 4:
+            raise ValueError("The controlled Fourier experiment requires four harmonics")
+        if self.forcing_seed != 2026:
+            raise ValueError("The controlled Fourier experiment requires forcing_seed=2026")
+        if self.cosine_coefficients.shape != (self.harmonic_count,):
+            raise ValueError("cosine_coefficients must match harmonic_count")
+        if self.sine_coefficients.shape != (self.harmonic_count,):
+            raise ValueError("sine_coefficients must match harmonic_count")
+        if not np.isclose(
+            np.sqrt(
+                0.5
+                * np.sum(
+                    self.cosine_coefficients**2 + self.sine_coefficients**2
+                )
+            ),
+            self.target_rms,
+            rtol=1e-14,
+            atol=1e-15,
+        ):
+            raise ValueError("Fourier coefficients do not match target_rms")
+        self.period = 2.0 * np.pi / self.omega
+
+    @staticjit
+    def _rhs(
+        x,
+        v,
+        cosine,
+        sine,
+        integration_time,
+        k,
+        c,
+        omega,
+        harmonic_count,
+        cosine_coefficients,
+        sine_coefficients,
+        forcing_seed,
+        coefficient_scale,
+        target_rms,
+        reference_amplitude,
+    ):
+        forcing = 0.0
+        cosine_previous = 1.0
+        sine_previous = 0.0
+        for index in range(harmonic_count):
+            cosine_harmonic = (
+                cosine * cosine_previous - sine * sine_previous
+            )
+            sine_harmonic = sine * cosine_previous + cosine * sine_previous
+            forcing += (
+                cosine_coefficients[index] * cosine_harmonic
+                + sine_coefficients[index] * sine_harmonic
+            )
+            cosine_previous = cosine_harmonic
+            sine_previous = sine_harmonic
+        return np.array(
+            [
+                v,
+                -k * x - c * v + forcing,
+                -omega * sine,
+                omega * cosine,
+            ],
+            dtype=np.float64,
+        )
+
+    @staticjit
+    def _jac(
+        x,
+        v,
+        cosine,
+        sine,
+        integration_time,
+        k,
+        c,
+        omega,
+        harmonic_count,
+        cosine_coefficients,
+        sine_coefficients,
+        forcing_seed,
+        coefficient_scale,
+        target_rms,
+        reference_amplitude,
+    ):
+        derivative_cosine = 0.0
+        derivative_sine = 0.0
+        cosine_previous = 1.0
+        sine_previous = 0.0
+        for index in range(harmonic_count):
+            harmonic = index + 1
+            derivative_cosine += harmonic * (
+                cosine_coefficients[index] * cosine_previous
+                + sine_coefficients[index] * sine_previous
+            )
+            derivative_sine += harmonic * (
+                -cosine_coefficients[index] * sine_previous
+                + sine_coefficients[index] * cosine_previous
+            )
+            cosine_harmonic = (
+                cosine * cosine_previous - sine * sine_previous
+            )
+            sine_harmonic = sine * cosine_previous + cosine * sine_previous
+            cosine_previous = cosine_harmonic
+            sine_previous = sine_harmonic
+        return np.array(
+            [
+                [0.0, 1.0, 0.0, 0.0],
+                [-k, -c, derivative_cosine, derivative_sine],
+                [0.0, 0.0, 0.0, -omega],
+                [0.0, 0.0, omega, 0.0],
+            ],
+            dtype=np.float64,
+        )
+
+    def make_trajectory(self, *args, return_times=False, noise=0.0, **kwargs):
+        """Generate matched raw-time physics and transform time to exact phase."""
+        if np.isscalar(noise):
+            raw_noise = float(noise)
+        else:
+            noise = np.asarray(noise, dtype=float)
+            if noise.shape != (4,):
+                raise ValueError("Process noise must be scalar or have shape (4,)")
+            if np.any(noise[2:] != 0.0):
+                raise ValueError("Process noise on phase coordinates must be exactly zero")
+            raw_noise = np.array([noise[0], noise[1], 0.0])
+
+        raw_equation = LinearForcedFourierOscillator(
+            **self.params,
+            dt=self.dt,
+            random_state=self.random_state,
+        )
+        raw_solution = raw_equation.make_trajectory(
+            *args,
+            return_times=True,
+            noise=raw_noise,
+            **kwargs,
+        )
+        raw_values = np.asarray(raw_solution["values"])
+        augmented_time = raw_values[..., 2]
+        cosine = np.cos(self.omega * augmented_time)
+        sine = np.sin(self.omega * augmented_time)
+        values = np.concatenate(
+            (raw_values[..., :2], cosine[..., None], sine[..., None]), axis=-1
+        )
+        radius_error = np.max(np.abs(cosine**2 + sine**2 - 1.0))
+        if radius_error > 16.0 * np.finfo(values.dtype).eps:
+            raise RuntimeError(
+                "Exact phase construction violated c^2+s^2=1: "
+                f"maximum error {radius_error:.3g}"
+            )
+        if return_times:
+            return {
+                "dt": raw_solution["dt"],
+                "time": raw_solution["time"],
+                "values": values,
+            }
+        return values
 
 class KuramotoSivashinsky:
     @staticjit

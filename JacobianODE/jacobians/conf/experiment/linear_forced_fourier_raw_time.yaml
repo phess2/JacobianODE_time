@@ -1,0 +1,67 @@
+# @package _global_
+defaults:
+  - override /data: linear_forced_fourier_oscillator
+  - override /model: mlp
+
+wandb_project: JacobianODE-linear-forced-fourier-phase
+wandb_entity: phess2-massac
+
+data:
+  cache_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/fourier_phase/data
+  training_sampling:
+    enabled: true
+    description: independent_uniform_short_resets_fourier_raw_time
+    trajectory_params:
+      n_periods: 1
+      pts_per_period: 100
+      resample_dt: 0.052403547182481955
+      num_ics: 312
+      initial_state_distribution: uniform
+      initial_state_ranges:
+        - [-1.0, 1.0]
+        - [-1.0, 1.0]
+      initial_time: null
+      initial_phase_range: [0.0, 6.283185307179586]
+      initial_cycle_range: [0, 11]
+
+model:
+  params:
+    zero_final_jacobian_row: true
+    fixed_final_jacobian_rows: null
+
+training:
+  run_number: 0
+  lightning:
+    direct: true
+    loop_closure_training: true
+    loop_closure_weight: 1.0e-4
+    jac_penalty: 0.0
+  logger:
+    save_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/fourier_phase/raw_time/seed_${training.run_number}/artifacts
+    log_model: true
+    group: linear-forced-fourier-periodic-phase-v1
+    job_type: matched-raw-time-control
+
+evaluation:
+  run_heldout_after_fit: true
+  test_conditions:
+    clean_heldout:
+      enabled: true
+      random_state: 43
+      num_ics: 8
+      obs_noise: 0.0
+      seq_spacing: 10
+  diagnostic_dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/fourier_phase/raw_time/seed_${training.run_number}/diagnostics
+  results_output: ${oc.env:PWD}/outputs/linear_forced_oscillator/fourier_phase/raw_time/seed_${training.run_number}/results.json
+
+hydra:
+  run:
+    dir: ${oc.env:PWD}/outputs/linear_forced_oscillator/fourier_phase/raw_time/seed_${training.run_number}/hydra
+  launcher:
+    cpus_per_task: 4
+    mem_gb: 32
+    timeout_min: 240
+    gpus_per_node: 1
+    tasks_per_node: 1
+    nodes: 1
+    partition: ou_bcs_high
